@@ -10,4 +10,5 @@ compose --profile init up ldap-bootstrap
 compose --profile init rm -f ldap-bootstrap >/dev/null
 "$VDNC_ROOT/scripts/ldap-acl.sh"
 compose --profile init up keycloak-bootstrap
-compose --profile init rm -f keycloak-bootstrap >/dev/null
+# keycloak-bootstrap depends on ldap-bootstrap, so compose ran that one again.
+compose --profile init rm -f keycloak-bootstrap ldap-bootstrap >/dev/null

@@ -15,4 +15,5 @@ done
   echo "identity-up: Keycloak did not become healthy (make identity-logs)" >&2
   exit 1
 }
+"$VDNC_ROOT/scripts/compose.sh" identity rm -f identity-secrets-init # finished one-shot; a failed start keeps it, with its logs
 echo "identity-up: OpenLDAP and Keycloak ready (http://localhost:$(vdnc_conf VDNC_PORT_KEYCLOAK))"

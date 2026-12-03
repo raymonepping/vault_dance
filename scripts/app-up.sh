@@ -20,6 +20,7 @@ done
 }
 # shellcheck disable=SC2086
 "$VDNC_ROOT/scripts/compose.sh" app up -d $services
+"$VDNC_ROOT/scripts/compose.sh" app rm -f volume-init # finished one-shot
 echo "app-up: stack started"
 echo "  Console: https://localhost:$(vdnc_conf VDNC_PORT_WEB)/   (lab CA; make trust-root to trust it)"
 echo "  API:     http://127.0.0.1:$(vdnc_conf VDNC_PORT_API)/api/health"

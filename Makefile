@@ -256,6 +256,7 @@ app-down: ## (changes state) Stop the app stack
 app-rebuild: ## (changes state) Rebuild images and recreate those services: make app-rebuild [TARGETS="api web"]
 	$(call run,app-build.sh $(TARGETS))
 	@./scripts/compose.sh app up -d --force-recreate $(or $(TARGETS),api web)
+	@./scripts/compose.sh app rm -f volume-init
 
 open: ## Print the console, API, Keycloak and Vault addresses
 	@bash -c '. ./scripts/common.sh && \
@@ -298,9 +299,6 @@ rotation-test: ## (changes state) Every scenario end to end: each broken credent
 
 up: ## (changes state) Start everything, then remove completed init containers (volumes kept)
 	$(call run,up.sh)
-	@# Only reached after successful startup. Compose recreates these on the next up.
-	@./scripts/compose.sh app rm -f volume-init
-	@./scripts/compose.sh identity rm -f identity-secrets-init
 
 down: ## (changes state) Stop app, hosts, identity and vault; containers and volumes are kept
 	@./scripts/compose.sh app stop 2>/dev/null || true
