@@ -72,6 +72,11 @@ switch may never be `off` while a set is split: `make unseal`, `make
 root-regen`, `make verify` and `make doctor` refuse or report it. `on` is
 required to rekey.
 
+With `VDNC_SEAL_S=softhsm` (`docs/bootstrap-hsm.md`) vault-s auto-unseals
+through SoftHSM and the seal set's shares are its recovery keys: they no
+longer unseal vault-s, they rebuild root and rekey it (through
+`sys/rekey-recovery-key`). The migration keeps the same shares, 2 of 3.
+
 ## Safety ladder: vault-s must never be locked out
 
 A share encrypted to a key nobody can open would make vault-s unsealable
@@ -132,6 +137,8 @@ make ceremony-status && make verify && make doctor && make proof
   drill-break-glass` is the presentable version on the cluster.
 - `make upgrade` restarts vault-s last; it checks for custodians before it
   changes anything.
+- On SoftHSM none of the restarts above needs custodians; `make root-regen
+  CLUSTER=seal`, `make drill-break-glass` and rekeys still do.
 
 ## Vault 2.2.1 facts (measured in the rehearsal, 2026-12-04)
 

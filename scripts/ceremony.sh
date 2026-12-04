@@ -32,6 +32,7 @@ set_arg() {
 status() {
   local set st m vs rk
   echo "ceremony mode: $(ceremony_switch) (threshold $(ceremony_threshold))"
+  echo "seal mode: $(seal_mode) (vault-s reports $(seal_reported); the seal set is its $(seal_set_role) keys)"
   if [ -s "$VDNC_CUSTODIAN_DIR/fingerprints" ]; then
     echo "custodians (share order):"
     while read -r name fpr; do
@@ -221,6 +222,10 @@ rekey() { # <set>
 live_proof() {
   local n
   ceremony_require_on
+  [ "$(seal_mode)" = shamir ] || {
+    echo "ceremony: vault-s runs on SoftHSM: custodians no longer unseal it. make hsm-proof restarts it unattended; make root-regen CLUSTER=seal proves the recovery shares." >&2
+    return 1
+  }
   [ "$(ceremony_state seal)" = ceremony ] || {
     echo "ceremony: vault-s's keys are not split yet" >&2
     return 1

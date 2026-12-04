@@ -1,0 +1,24 @@
+# images/vault-hsm/Containerfile: vault-s on a soft HSM (docs/bootstrap-hsm.md).
+#
+# Vault Enterprise's .hsm build (RHEL 10, arm64) loads PKCS#11 libraries; its
+# own repos need a Red Hat subscription, so SoftHSM comes from Rocky 10, which
+# is built against the same glibc. No emulation, no pkcs11-proxy.
+ARG ROCKY10_IMAGE
+ARG VAULT_HSM_BASE
+
+FROM ${ROCKY10_IMAGE} AS softhsm
+RUN dnf -y -q install softhsm && dnf clean all
+
+FROM ${VAULT_HSM_BASE}
+USER root
+COPY --from=softhsm /usr/lib64/pkcs11/libsofthsm2.so /usr/lib64/pkcs11/libsofthsm2.so
+COPY --from=softhsm /usr/bin/softhsm2-util /usr/bin/softhsm2-util
+COPY softhsm2.conf /etc/softhsm2.conf
+# A missing library fails the build here, not vault-s's first start.
+RUN if ldd /usr/lib64/pkcs11/libsofthsm2.so /usr/bin/softhsm2-util | grep 'not found'; then exit 1; fi \
+ && mkdir -p /vault/hsm/tokens \
+ && chown -R 100:1000 /vault/hsm \
+ && chmod 0700 /vault/hsm/tokens \
+ && chmod 0644 /etc/softhsm2.conf
+ENV SOFTHSM2_CONF=/etc/softhsm2.conf
+USER 100:1000

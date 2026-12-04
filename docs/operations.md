@@ -161,14 +161,32 @@ without it they are asked in the terminal.
 | `make drill-break-glass` | (changes state) Murder on the Dance Floor: two custodians rebuild root, one audited act, revoke |
 | `make drill-evidence` | What the cluster's audit log shows of the last drill (read-only) |
 
+### vault-s on SoftHSM (docs/bootstrap-hsm.md)
+
+`VDNC_SEAL_S=shamir|softhsm` in `.env` must agree with what vault-s runs;
+scripts refuse otherwise. On SoftHSM the seal key set is vault-s's recovery
+keys: restarts need nobody, root and rekey still need two custodians.
+
+| Target | What |
+| --- | --- |
+| `make hsm-status` | Seal switch, what vault-s runs, the seal set's role, token store, newest token store backup; exit 0 only when all agree |
+| `make hsm-build` | (changes state) Build `vault-hsm:<pin>`: Vault's `.hsm` image plus SoftHSM from Rocky 10, arm64 |
+| `make hsm-init` | (changes state) Create the PINs (`.secrets/hsm/`) and the SoftHSM token once |
+| `make hsm-rehearsal` | (changes state) The ceremony rehearsal, then the migration, its failures and the way back, on throwaway nodes; records a pass |
+| `make hsm-migrate` | (changes state) Shamir to SoftHSM with two custodians; backs up the new key and proves it opens a copy. Needs a rehearsal pass today and a backup from the last hour |
+| `make hsm-proof` | (changes state) Restart vault-s and one cluster node with nobody at the keyboard |
+| `make hsm-copy-proof [DIR=]` | (changes state) A backup's token store and vault-s snapshot open a throwaway copy (one custodian decrypts) |
+| `make hsm-restore [DIR=]` | (changes state) The token store is lost: restore it from a backup (one custodian decrypts) and start vault-s on it |
+| `make hsm-rollback CONFIRM=yes` | (changes state) Back to Shamir with two custodians' recovery shares; then set `VDNC_SEAL_S=shamir` |
+
 ### Maintenance
 
 | Target | What |
 | --- | --- |
 | `make update` | Is there a newer Vault Enterprise build than the pinned one? (read-only) |
-| `make upgrade VERSION=` | (changes state) Rolling upgrade: plugin gate on scratch nodes, backup, followers, leader, vault-s last, re-pin |
+| `make upgrade VERSION=` | (changes state) Rolling upgrade: plugin gate on scratch nodes (on SoftHSM also the candidate's HSM image on a copy of vault-s), backup, followers, leader, vault-s last, re-pin |
 | `make doctor` | Explain what is wrong and which command fixes it (read-only) |
-| `make backup` | (changes state) Raft snapshots of vault-s and the cluster, and .secrets, into backups/<timestamp>/ |
+| `make backup` | (changes state) Raft snapshots of vault-s and the cluster, and .secrets, into backups/<timestamp>/; on SoftHSM also `hsm.tar.gpg` (token store and PINs, PGP to every custodian) |
 | `make clean-slate` | (changes state) DESTRUCTIVE: remove vdnc- containers and volumes, move credentials aside (type DELETE) |
 
 Each compose stack also has `make <stack>-logs` (seal, vault, identity, hosts,
@@ -195,6 +213,10 @@ app).
 | `make ceremony-rekey` stopped and said CANCELLED | a check failed before Vault applied the new shares | nothing changed: the old key stays valid; `make ceremony-status`, fix the cause, run it again |
 | `make ceremony-status` says a token may not call `sys/rekey` | Vault 2.2 authenticates rekey and generate-root; the running vault-s predates the new `seal-admin` policy | `make seal-admin-grant` (before the vault-s rekey) |
 | `make custodian-keygen` fails with "Device not configured" or "Screen or window too small" | pinentry has no usable terminal | run it in a real terminal window (not a pipe), large enough for the dialog |
+| vault-s stays sealed on SoftHSM | wrong or empty PIN file, missing token store, or the plain (non-`.hsm`) image | `podman logs vdnc-vault-s`, `make hsm-status`; never offer keys: recovery keys cannot unseal it |
+| The token store volume is gone | removed by hand or by `make clean-slate` | `make hsm-copy-proof` to prove the newest backup, then `make hsm-restore` (one custodian decrypts) |
+| `.secrets/hsm/user-pin` is lost | deleted or moved | every backup holds the PINs in `hsm.tar.gpg`; one custodian decrypts it (docs/bootstrap-hsm.md) |
+| A script says `VDNC_SEAL_S` disagrees with vault-s | `.env` was edited, or a migration stopped half way | `make hsm-status`; never flip the switch to get around a refusal |
 | `make upgrade` stops at the gate | the OS plugin does not mount on the candidate | stay on the pinned version; nothing in the lab changed |
 | The console is not trusted by the browser | the lab CA is not in the keychain | `make trust-root` |
 | "operation not permitted" during a build | macOS TCC on `~/Documents` | the build scripts stage to `$TMPDIR`; if it persists after a Podman upgrade, restart the Podman machine (ask first: it affects every lab) |

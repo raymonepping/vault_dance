@@ -38,4 +38,8 @@ elif [ -n "$hub_digest" ] && ! jq -e --arg d "$hub_digest" 'map(endswith($d)) | 
 else
   echo "verdict:   up to date"
 fi
+if [ "$(vdnc_conf VDNC_SEAL_S)" = softhsm ]; then
+  hsm_tag=$(jq -r --arg t "$latest.hsm" '.[] | select(.name == $t) | select([.images[]? | select(.architecture == "arm64")] | length > 0) | "\(.name) (\(.digest[7:19]))"' <<<"$tags")
+  echo "hsm:       vault-s runs the .hsm build: ${hsm_tag:-$latest.hsm NOT FOUND on Docker Hub for arm64 (not in the last 300 tags, or not published)}"
+fi
 echo "plugin:    vault-plugin-secrets-os $(vdnc_conf VDNC_OS_PLUGIN_VERSION); make upgrade registers it on a scratch node with the candidate first"

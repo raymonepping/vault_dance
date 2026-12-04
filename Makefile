@@ -27,6 +27,7 @@ endef
 	rotator-bootstrap agents-status app-build app-up app-down app-rebuild open trust-root untrust-root \
 	scenario-host-down scenario-host-down-heal scenario-ldap-acl scenario-ldap-acl-heal \
 	scenario-password-age scenario-password-age-heal rotation-test \
+	hsm-build hsm-init hsm-status hsm-rehearsal hsm-migrate hsm-proof hsm-copy-proof hsm-restore hsm-rollback \
 	lint test-unit api-test e2e-install test-ui test-ui-headed test-ui-report screenshots \
 	up down bootstrap verify doctor backup clean-slate \
 	custodian-keygen custodian-intake ceremony-status ceremony-selftest ceremony-rekey ceremony-cancel ceremony-live-proof seal-admin-grant seal-policies \
@@ -180,6 +181,37 @@ drill-break-glass: ## (changes state) Murder on the Dance Floor: two custodians 
 
 drill-evidence: ## What the cluster's audit log shows of the last drill (read-only)
 	$(call run,drill.sh evidence)
+
+# ── vault-s on SoftHSM (docs/bootstrap-hsm.md) ────────────────────────────────
+# VDNC_SEAL_S=shamir|softhsm in .env; scripts refuse when it disagrees with
+# what vault-s runs.
+
+hsm-build: ## (changes state) Build vault-s's HSM image (Vault .hsm + SoftHSM from Rocky 10), arm64
+	$(call run,hsm-build.sh)
+
+hsm-init: ## (changes state) Create the HSM PINs and the SoftHSM token once (idempotent)
+	$(call run,hsm.sh init)
+
+hsm-status: ## Seal switch, what vault-s runs, the seal set's role, token store, newest token store backup
+	$(call run,hsm.sh status)
+
+hsm-rehearsal: ## (changes state) The ceremony rehearsal plus the HSM migration, its failures and the way back, on throwaway nodes
+	$(call run,ceremony-rehearsal.sh --hsm)
+
+hsm-migrate: ## (changes state) Move vault-s from Shamir to SoftHSM with two custodians; backs up the new key and proves it opens a copy
+	$(call run,hsm.sh migrate)
+
+hsm-proof: ## (changes state) Restart vault-s and one cluster node with nobody at the keyboard
+	$(call run,hsm.sh proof)
+
+hsm-copy-proof: ## (changes state) The newest token store backup plus its vault-s snapshot open a throwaway copy: make hsm-copy-proof [DIR=backups/...]
+	$(call run,hsm.sh copy-proof $(DIR))
+
+hsm-restore: ## (changes state) The token store is lost: restore it from a backup (one custodian decrypts), start vault-s on it: make hsm-restore [DIR=]
+	$(call run,hsm.sh restore $(DIR))
+
+hsm-rollback: ## (changes state) vault-s back from SoftHSM to Shamir with two custodians' recovery shares: make hsm-rollback CONFIRM=yes
+	$(call run,hsm.sh rollback)
 
 # ── Terraform ─────────────────────────────────────────────────────────────────
 

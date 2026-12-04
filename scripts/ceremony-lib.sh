@@ -13,6 +13,9 @@
 VDNC_CEREMONY_DIR=${VDNC_CEREMONY_DIR:-$VDNC_ROOT/.secrets/ceremony}
 VDNC_CUSTODIAN_DIR=${VDNC_CUSTODIAN_DIR:-$VDNC_ROOT/.secrets/custodians}
 VDNC_BACKUP_ROOT=${VDNC_BACKUP_ROOT:-$VDNC_ROOT/backups}
+# vault-s's seal mode (shamir or softhsm): docs/bootstrap-hsm.md.
+# shellcheck source=scripts/hsm-lib.sh
+source "$VDNC_ROOT/scripts/hsm-lib.sh"
 
 ceremony_switch() { printf '%s' "${VDNC_CEREMONY:-$(vdnc_conf VDNC_CEREMONY)}"; }
 ceremony_threshold() { printf '%s' "${VDNC_CEREMONY_THRESHOLD:-$(vdnc_conf VDNC_CEREMONY_THRESHOLD)}"; }
@@ -28,8 +31,9 @@ ceremony_key_field() {
   esac
 }
 
-# The rekey API of a set: Shamir unseal keys or recovery keys.
-ceremony_api() { if [ "$1" = seal ]; then echo sys/rekey; else echo sys/rekey-recovery-key; fi; }
+# The rekey API of a set: Shamir unseal keys, or recovery keys (the cluster,
+# and vault-s on SoftHSM).
+ceremony_api() { if [ "$1" = seal ] && [ "$(seal_mode)" != softhsm ]; then echo sys/rekey; else echo sys/rekey-recovery-key; fi; }
 
 # Point VAULT_ADDR at the node that owns a set.
 ceremony_node() { if [ "$1" = seal ]; then vault_node "$VDNC_SEAL_NODE"; else vault_cluster; fi; }
@@ -54,9 +58,10 @@ ceremony_state() {
 }
 
 # The switch may never be off while a key set is split: refuse instead of
-# guessing which key to use.
+# guessing which key to use. The seal mode must agree with vault-s too.
 ceremony_guard() {
   local set st
+  seal_guard || return 1
   for set in seal vault; do
     st=$(ceremony_state "$set")
     if [ "$st" = mixed ]; then
@@ -326,8 +331,10 @@ ceremony_pick() { # <how many> <set dir>: prints names, one per line
 # the response. The last response is left in CEREMONY_LAST. Never prints a
 # share.
 CEREMONY_LAST=""
+# CEREMONY_MIGRATE=1 adds "migrate": true (sys/unseal during a seal migration).
 ceremony_submit() { # <set dir> <path> <nonce or ""> <need> <done_jq>
-  local dir=$1 path=$2 nonce=$3 need=$4 done_jq=$5 name s names
+  local dir=$1 path=$2 nonce=$3 need=$4 done_jq=$5 name s names mig=""
+  [ "${CEREMONY_MIGRATE:-}" = 1 ] && mig=',"migrate":true'
   names=$(ceremony_pick "$need" "$dir") || return
   for name in $names; do
     custodian_valid_name "$name" || {
@@ -342,7 +349,7 @@ ceremony_submit() { # <set dir> <path> <nonce or ""> <need> <done_jq>
         return 1
       }
     else
-      CEREMONY_LAST=$(printf '{"key":"%s"}' "$s" | vault_call PUT "$path") || {
+      CEREMONY_LAST=$(printf '{"key":"%s"%s}' "$s" "$mig" | vault_call PUT "$path") || {
         unset s
         echo "ceremony: Vault refused $name's share: $(jq -r '.errors | join("; ")' <<<"$CEREMONY_LAST" 2>/dev/null)" >&2
         return 1
@@ -359,13 +366,17 @@ ceremony_submit() { # <set dir> <path> <nonce or ""> <need> <done_jq>
   return 1
 }
 
-# Newest backup within 24h that holds the snapshot for this set.
-ceremony_backup_gate() { # <set>
-  local snap dir
+# Newest backup within <minutes> (default 24h) that holds the snapshot for
+# this set.
+ceremony_backup_gate() { # <set> [minutes]
+  local snap dir min=${2:-1440}
   snap=$([ "$1" = seal ] && echo vault-s.snap || echo cluster.snap)
-  dir=$(find "$VDNC_BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -mmin -1440 2>/dev/null | sort | tail -1)
-  [ -n "$dir" ] && [ -s "$dir/$snap" ] && [ -s "$dir/secrets.tgz" ] || {
-    echo "ceremony: no backup from the last 24 hours with $snap and secrets.tgz. Run make backup first: it is the way back." >&2
+  # The newest complete one: make hsm-migrate's own *-hsm backup holds no
+  # secrets.tgz and must not hide an older full backup.
+  dir=$(find "$VDNC_BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -mmin "-$min" 2>/dev/null | sort -r |
+    while read -r d; do [ -s "$d/$snap" ] && [ -s "$d/secrets.tgz" ] && { echo "$d"; break; }; done || true)
+  [ -n "$dir" ] || {
+    echo "ceremony: no backup from the last $min minutes with $snap and secrets.tgz. Run make backup first: it is the way back." >&2
     return 1
   }
   echo "${dir#"$VDNC_ROOT"/}"

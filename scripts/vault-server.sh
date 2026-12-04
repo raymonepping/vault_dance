@@ -17,7 +17,21 @@ if [ -e /run/secrets/transit-token ]; then
   export VAULT_TOKEN
 fi
 
+# vault-s in HSM mode (docs/bootstrap-hsm.md): the PIN is a file, read here
+# into the variable the pkcs11 seal reads, never set in a compose file.
+if [ -e /run/secrets/hsm-pin ]; then
+  [ -s /run/secrets/hsm-pin ] || {
+    echo '[vault-server] the HSM PIN file is empty; run make hsm-init.' >&2
+    exit 1
+  }
+  VAULT_HSM_PIN=$(cat /run/secrets/hsm-pin)
+  export VAULT_HSM_PIN
+fi
+
 mkdir -p /vault/file /vault/file/plugins /vault/audit /vault/logs
 chmod 0750 /vault/file/plugins
 touch /vault/audit/vault-audit.log
+if [ -e /vault/config/seal.hcl ]; then
+  exec vault server -config=/vault/config/config.hcl -config=/vault/config/seal.hcl
+fi
 exec vault server -config=/vault/config/config.hcl

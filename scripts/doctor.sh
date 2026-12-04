@@ -45,12 +45,20 @@ if ! running vdnc-vault-s; then
 else
   vault_node vault-s
   if vault_json 2>/dev/null | jq -e '.sealed' >/dev/null; then
-    if [ "$(ceremony_state seal)" = ceremony ]; then
+    if [ "$(seal_mode)" = softhsm ]; then
+      fix "vault-s is sealed on SoftHSM: an HSM fault (PIN file, token store, library), not a key question" "podman logs vdnc-vault-s; make hsm-status"
+    elif [ "$(ceremony_state seal)" = ceremony ]; then
       fix "vault-s is sealed: cluster nodes cannot restart. Its key is split: $(jq -r '.threshold' "$VDNC_CEREMONY_DIR/seal/manifest.json") of $(jq -r '[.custodians[].name] | join(", ")' "$VDNC_CEREMONY_DIR/seal/manifest.json") must be present" "make unseal (in a terminal, with the custodians)"
     else fix "vault-s is sealed: cluster nodes cannot restart" "make unseal"; fi
   else fine "vault-s unsealed"; fi
 fi
-ceremony_guard >/dev/null 2>&1 && fine "ceremony mode $(ceremony_switch): seal $(ceremony_state seal), vault $(ceremony_state vault)" ||
+seal_guard >/dev/null 2>&1 && fine "seal mode $(seal_mode): vault-s runs $(seal_reported)" ||
+  fix "VDNC_SEAL_S ($(seal_mode)) disagrees with vault-s ($(seal_reported))" "make hsm-status (docs/bootstrap-hsm.md)"
+if [ "$(seal_mode)" = softhsm ]; then
+  "$VDNC_ROOT/scripts/hsm.sh" status >/dev/null 2>&1 && fine "SoftHSM token store: keys present, backed up, generate_key off" ||
+    fix "the SoftHSM token store needs attention" "make hsm-status"
+fi
+VDNC_SEAL_S=$(seal_reported | sed 's/pkcs11/softhsm/; s/unreachable/shamir/') ceremony_guard >/dev/null 2>&1 && fine "ceremony mode $(ceremony_switch): seal $(ceremony_state seal), vault $(ceremony_state vault)" ||
   fix "VDNC_CEREMONY disagrees with the key sets (seal $(ceremony_state seal), vault $(ceremony_state vault))" "make ceremony-status; set VDNC_CEREMONY=on in .env when a set is split"
 for set in seal vault; do
   [ -d "$VDNC_CEREMONY_DIR/$set.pending" ] && fix "an unfinished $set rekey left pending shares" "make ceremony-status, then make ceremony-cancel SET=$set"

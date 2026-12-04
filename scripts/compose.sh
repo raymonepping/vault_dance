@@ -46,7 +46,30 @@ command -v podman >/dev/null 2>&1 || {
 # A Docker-era COMPOSE_FILE list in the user's shell must not leak in.
 unset COMPOSE_FILE COMPOSE_PROFILES COMPOSE_PROJECT_NAME
 
+# vault-s on SoftHSM (docs/bootstrap-hsm.md): the seal and ceremony stacks get
+# compose.hsm.yaml when VDNC_SEAL_S (environment, .env, defaults.conf) says so.
+hsm_file=""
+case "$stack" in
+seal | ceremony)
+  seal_mode=${VDNC_SEAL_S:-$(grep -E '^VDNC_SEAL_S=' "$project_root/.env" | tail -1 | cut -d= -f2- || true)}
+  seal_mode=${seal_mode:-$(grep -E '^VDNC_SEAL_S=' "$project_root/config/defaults.conf" | tail -1 | cut -d= -f2-)}
+  case "$seal_mode" in
+  shamir) ;;
+  softhsm)
+    VDNC_HSM_IMAGE=$("$project_root/scripts/hsm-image.sh")
+    export VDNC_HSM_IMAGE
+    hsm_file="$project_root/compose/$stack/compose.hsm.yaml"
+    ;;
+  *)
+    echo "VDNC_SEAL_S is '$seal_mode': shamir or softhsm" >&2
+    exit 64
+    ;;
+  esac
+  ;;
+esac
+
 run_compose() {
+  if [ -n "$hsm_file" ]; then set -- --file "$hsm_file" "$@"; fi
   podman compose \
     --project-name "vdnc-$stack" \
     --project-directory "$project_root/compose/$stack" \

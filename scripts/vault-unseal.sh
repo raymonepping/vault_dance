@@ -33,6 +33,18 @@ if jq -e '.sealed | not' <<<"$state" >/dev/null; then
   exit 0
 fi
 
+# SoftHSM (docs/bootstrap-hsm.md): vault-s unseals itself. The seal key set
+# is recovery keys now and cannot unseal it, so never ask for custodians.
+if [ "$(seal_mode)" = softhsm ]; then
+  echo "unseal: vault-s auto-unseals through SoftHSM; waiting"
+  vault_wait unsealed 30 >/dev/null 2>&1 || {
+    echo "unseal: vault-s is still sealed: an HSM fault, not a key question. Check its log (podman logs $(vault_container "$VDNC_SEAL_NODE")), the PIN file and the token store (make hsm-status)." >&2
+    exit 1
+  }
+  echo "unseal: vault-s is unsealed"
+  exit 0
+fi
+
 if [ "$(ceremony_state seal)" = ceremony ]; then
   need=$(jq -r '.t' <<<"$state")
   echo "unseal: vault-s is sealed and needs $need custodians"

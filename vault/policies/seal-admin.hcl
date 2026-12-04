@@ -61,6 +61,11 @@ path "sys/rekey/*" {
   capabilities = ["read", "update", "delete"]
 }
 
+# vault-s on SoftHSM: the seal key set is recovery keys (docs/bootstrap-hsm.md).
+path "sys/rekey-recovery-key/*" {
+  capabilities = ["read", "update", "delete"]
+}
+
 path "sys/generate-root/*" {
   capabilities = ["read", "update", "delete"]
 }

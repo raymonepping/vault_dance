@@ -12,9 +12,13 @@
 #   5. vault-1..3 one at a time: followers first, each must come back
 #      unsealed on the new version with three voters; then the leader steps
 #      down and is upgraded last.
-#   6. vault-s last. Its restart seals it: in ceremony mode that needs the
-#      custodians (BY=name,name or a terminal), checked before step 4.
-#   7. Re-pin VAULT_ENT_IMAGE in config/defaults.conf.
+#   6. vault-s last. On Shamir its restart seals it: in ceremony mode that
+#      needs the custodians (BY=name,name or a terminal), checked before
+#      step 4. On SoftHSM (VDNC_SEAL_S=softhsm) it unseals by itself: the
+#      gate builds the candidate's HSM image and proves it opens a copy of
+#      vault-s from the live token store and a fresh snapshot.
+#   7. Re-pin VAULT_ENT_IMAGE in config/defaults.conf; the .hsm image
+#      follows the pin (scripts/hsm-image.sh).
 set -euo pipefail
 umask 077
 # shellcheck source=scripts/common.sh
@@ -33,6 +37,9 @@ pinned=$(vdnc_conf VAULT_ENT_IMAGE)
 cur=${pinned##*:}
 new="${pinned%:*}:$version"
 want="${version%-ent}+ent"
+# vault-s on SoftHSM runs the .hsm build: 2.2.2+ent.hsm.
+want_s=$want
+[ "$(seal_mode)" = softhsm ] && want_s="$want.hsm"
 if [ "$(printf '%s\n%s\n' "$cur" "$version" | sort -V | tail -1)" != "$version" ]; then
   echo "upgrade: $version is older than the pinned $cur. Raft data is not downgrade-safe; restore a backup instead." >&2
   exit 1
@@ -70,9 +77,20 @@ gate() {
     echo "upgrade: gate passed: the OS plugin mounts and answers on $2"
   ' _ "$S" "$want"
 }
+hsm_gate() { # vault-s on SoftHSM: the candidate's HSM image opens a copy of it
+  local snap rc=0
+  echo "== gate: vault-s's HSM image on $version opens a copy of vault-s"
+  VAULT_ENT_IMAGE="$new" "$S/hsm-build.sh"
+  snap=$(mktemp -d "${TMPDIR:-/tmp}/vdnc-gate.XXXXXX")
+  (vault_node vault-s && vault_token seal-admin && vault operator raft snapshot save "$snap/vault-s.snap" >/dev/null) || rc=$?
+  [ "$rc" = 0 ] && { VAULT_ENT_IMAGE="$new" "$S/hsm.sh" copy-proof --live "$snap" || rc=$?; }
+  rm -rf "$snap"
+  return "$rc"
+}
 rc=0
 gate || rc=$?
 "$S/ceremony-rehearsal.sh" --teardown >/dev/null
+[ "$rc" != 0 ] || [ "$(seal_mode)" != softhsm ] || hsm_gate || rc=$?
 [ "$rc" = 0 ] || {
   echo "upgrade: the gate failed on $version; nothing in the lab was changed" >&2
   exit 1
@@ -83,7 +101,7 @@ if [ "${GATE_ONLY:-}" = 1 ]; then
 fi
 
 ceremony_guard
-if [ "$(ceremony_state seal)" = ceremony ] && [ -z "${BY:-}" ] && ! [ -t 0 ]; then
+if [ "$(seal_mode)" = shamir ] && [ "$(ceremony_state seal)" = ceremony ] && [ -z "${BY:-}" ] && ! [ -t 0 ]; then
   echo "upgrade: vault-s's key is split; its restart needs custodians. Run in a terminal or pass BY=name,name." >&2
   exit 3
 fi
@@ -91,9 +109,9 @@ fi
 echo "== backup"
 "$S/backup.sh"
 
-node_on() { # <node>: unsealed on the new version
+node_on() { # <node> [version]: unsealed on the new version
   vault_node "$1"
-  vault_json 2>/dev/null | jq -e --arg v "$want" '.sealed == false and .version == $v' >/dev/null
+  vault_json 2>/dev/null | jq -e --arg v "${2:-$want}" '.sealed == false and .version == $v' >/dev/null
 }
 three_voters() {
   vault_cluster
@@ -142,8 +160,8 @@ fi
 echo "== vault-s"
 VAULT_ENT_IMAGE="$new" "$S/compose.sh" seal up -d --no-deps --force-recreate vault-s >/dev/null
 "$S/vault-unseal.sh"
-node_on vault-s || {
-  echo "upgrade: vault-s is not unsealed on $want" >&2
+node_on vault-s "$want_s" || {
+  echo "upgrade: vault-s is not unsealed on $want_s" >&2
   exit 1
 }
 

@@ -5,6 +5,8 @@
 ```text
 network vdnc-internal                        every Vault listener: TLS 1.3, lab CA
  ├─ seal      vault-s     Vault Enterprise (pinned in config/defaults.conf), Raft, Shamir 2 of 3
+ │                        or, with VDNC_SEAL_S=softhsm, seal "pkcs11" on SoftHSM (vault-hsm image,
+ │                        token store volume vault-s-hsm; recovery keys 2 of 3)
  │                        transit key `autounseal`; token role `autounseal`
  ├─ vault     vault-1..3  Vault Enterprise (same pin), one Raft cluster (retry_join)
  │                        seal "transit" on vault-s, one seal token per node
@@ -40,7 +42,8 @@ order is make's job:
 
 1. `vault-s`, then `make unseal` (the only manual unseal, done for you by
    `make up`; in ceremony mode two custodians do it,
-   `docs/bootstrap-ceremony.md`).
+   `docs/bootstrap-ceremony.md`). On SoftHSM vault-s unseals itself and
+   `make unseal` only waits for it (`docs/bootstrap-hsm.md`).
 2. `vault-1..3`: each reads its own seal token from
    `.secrets/vault/seal/vault-N` and unseals through vault-s. `make up` waits
    for a leader, not only for unsealed nodes.

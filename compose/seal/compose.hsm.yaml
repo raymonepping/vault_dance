@@ -1,0 +1,41 @@
+# compose/seal/compose.hsm.yaml: vault-s on SoftHSM (docs/bootstrap-hsm.md).
+# scripts/compose.sh layers this over compose.yaml only when VDNC_SEAL_S is
+# softhsm, and sets VDNC_HSM_IMAGE (scripts/hsm-image.sh).
+
+services:
+  vault-s:
+    image: ${VDNC_HSM_IMAGE}
+    environment:
+      VAULT_HSM_TOKEN_LABEL: ${VDNC_HSM_TOKEN_LABEL}
+      # true only while make hsm-migrate runs; make verify fails otherwise.
+      VAULT_HSM_GENERATE_KEY: "${VDNC_HSM_GENERATE_KEY:-false}"
+    volumes:
+      - vault-s-hsm:/vault/hsm/tokens   # persistent: the keys that open vault-s
+      # seal-pkcs11-disabled.hcl only for the way back to Shamir.
+      - ../../vault/vault-s/${VDNC_HSM_SEAL_FILE:-seal-pkcs11.hcl}:/vault/config/seal.hcl:ro
+      - ../../.secrets/hsm/user-pin:/run/secrets/hsm-pin:ro
+    healthcheck:
+      # "The process answers", as in compose.yaml; the RHEL-based .hsm image
+      # has curl, not wget.
+      test: ["CMD-SHELL", "S=$$(curl -s -o /dev/null -w '%{http_code}' --cacert /vault/config/tls/ca-chain.pem https://127.0.0.1:8200/v1/sys/health); [ -n \"$$S\" ] && [ \"$$S\" != 000 ]"]
+
+  # One-shot: initialise the token (make hsm-init). Removed after success.
+  hsm-init:
+    image: ${VDNC_HSM_IMAGE}
+    container_name: vdnc-hsm_init
+    profiles: ["hsm-init"]
+    user: "100:1000"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["/bin/sh", "/vdnc/hsm-token-init.sh"]
+    environment:
+      HSM_TOKEN_LABEL: ${VDNC_HSM_TOKEN_LABEL}
+    volumes:
+      - vault-s-hsm:/vault/hsm/tokens
+      - ../../scripts/hsm-token-init.sh:/vdnc/hsm-token-init.sh:ro
+      - ../../.secrets/hsm:/run/secrets/hsm:ro
+
+volumes:
+  vault-s-hsm:
+    labels: { io.vdnc.data: "true" }

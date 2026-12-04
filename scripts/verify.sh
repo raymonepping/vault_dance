@@ -61,6 +61,8 @@ section_podman() {
 
 section_vault() {
   echo "vault"
+  # shellcheck source=scripts/ceremony-lib.sh
+  source "$VDNC_ROOT/scripts/ceremony-lib.sh"
   # 2.2.2-ent in the image tag is 2.2.2+ent in sys/seal-status.
   local want_version
   want_version=$(vdnc_conf VAULT_ENT_IMAGE)
@@ -73,10 +75,18 @@ section_vault() {
     vault_node "$node"
     s=$(vault_json 2>/dev/null || echo '{}')
     check "$node initialized and unsealed" jq -e '.initialized and (.sealed | not)' <<<"$s"
-    check "$node runs $want_version (the pin in config/defaults.conf)" jq -e --arg v "$want_version" '.version == $v' <<<"$s"
+    local v=$want_version
+    [ "$node" = vault-s ] && [ "$(seal_mode)" = softhsm ] && v="$want_version.hsm"
+    check "$node runs $v (the pin in config/defaults.conf)" jq -e --arg v "$v" '.version == $v' <<<"$s"
   done
+  local want_seal
+  want_seal=$([ "$(seal_mode)" = softhsm ] && echo pkcs11 || echo shamir)
   vault_node vault-s
-  check "vault-s is Shamir-sealed" jq -e '.type == "shamir"' <<<"$(vault_json 2>/dev/null || echo '{}')"
+  check "vault-s is $want_seal-sealed (VDNC_SEAL_S=$(seal_mode))" jq -e --arg t "$want_seal" '.type == $t' <<<"$(vault_json 2>/dev/null || echo '{}')"
+  if [ "$(seal_mode)" = softhsm ]; then
+    check "vault-s's HSM image is native arm64" native "$(hsm_image)"
+    check "token store has keys, a backup exists, generate_key is off (make hsm-status)" ./scripts/hsm.sh status
+  fi
   for node in $VDNC_CLUSTER_NODES; do
     vault_node "$node"
     check "$node is Transit-sealed" jq -e '.type == "transit"' <<<"$(vault_json 2>/dev/null || echo '{}')"
@@ -94,9 +104,8 @@ section_vault() {
   check "audit device enabled on the cluster" bash -c 'vault audit list -format=json | jq -e "has(\"file/\")"'
   unset VAULT_TOKEN
 
-  # shellcheck source=scripts/ceremony-lib.sh
-  source "$VDNC_ROOT/scripts/ceremony-lib.sh"
-  check "VDNC_CEREMONY ($(ceremony_switch)) agrees with the key sets (seal: $(ceremony_state seal), vault: $(ceremony_state vault))" ceremony_guard
+  check "VDNC_CEREMONY ($(ceremony_switch)) agrees with the key sets (seal: $(ceremony_state seal), vault: $(ceremony_state vault))" \
+    env VDNC_SEAL_S="$(seal_reported | sed 's/pkcs11/softhsm/; s/unreachable/shamir/')" bash -c 'source scripts/common.sh; source scripts/ceremony-lib.sh; ceremony_guard'
   local set m
   for set in seal vault; do
     [ "$(ceremony_state "$set")" = ceremony ] || continue

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0 (2026-12-04)
+
+vault-s on a soft HSM.
+
+- `VDNC_SEAL_S=shamir|softhsm` (default shamir): vault-s runs Vault
+  Enterprise's `.hsm` build with SoftHSM (from Rocky 10, native arm64) and
+  `seal "pkcs11"`. Migration turns the custodians' unseal shares into
+  recovery keys, 2 of 3: restarts need nobody, root and rekeys still need
+  two custodians. Scripts refuse when the switch and vault-s disagree.
+- `make hsm-build`, `hsm-init`, `hsm-status`, `hsm-migrate`, `hsm-proof`,
+  `hsm-copy-proof`, `hsm-restore`, `hsm-rollback`. The migration backs up
+  the new key in the same run and proves the backup opens a throwaway copy
+  of vault-s before it reports success.
+- `make hsm-rehearsal`: the ceremony rehearsal plus migration, wrong PIN,
+  lost token store, plain image, recovery rekey and the way back to Shamir
+  on throwaway nodes (119 checks); `make hsm-migrate` requires a pass the
+  same day on the same image.
+- Backups on SoftHSM add `hsm.tar.gpg`: token store and PINs, PGP to every
+  custodian; the PINs never go into `secrets.tgz`.
+- `make upgrade` on SoftHSM needs no custodians: its gate builds the
+  candidate's HSM image and opens a live copy of vault-s on it.
+- Docs: `docs/bootstrap-hsm.md`; threat model S9, S10, L12 to L14.
+
 ## 0.2.0 (2026-12-04)
 
 Bootstrap ceremony and upgrades.

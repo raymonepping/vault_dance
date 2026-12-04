@@ -10,13 +10,16 @@
 #               scoped tokens (make upgrade's plugin gate uses it, with
 #               VAULT_ENT_IMAGE set to the candidate).
 #   --teardown  remove the scratch pair and .secrets/rehearsal.
+#   --hsm       the full rehearsal, then vault-s's move to SoftHSM, its
+#               failures and the way back (make hsm-rehearsal,
+#               docs/bootstrap-hsm.md). A pass is recorded for make hsm-migrate.
 set -euo pipefail
 umask 077
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 R="$ROOT/.secrets/rehearsal"
 export VDNC_STATE="$R/vault" VDNC_CEREMONY_DIR="$R/ceremony" VDNC_CUSTODIAN_DIR="$R/custodians" \
   VDNC_BACKUP_ROOT="$R/backups" VDNC_SEAL_NODE=ceremony-s VDNC_CLUSTER_NODES=ceremony-1 \
-  VDNC_CEREMONY=on VDNC_CEREMONY_THRESHOLD=2 VDNC_NO_PROMPT=1
+  VDNC_CEREMONY=on VDNC_CEREMONY_THRESHOLD=2 VDNC_NO_PROMPT=1 VDNC_SEAL_S=shamir VDNC_HSM_DIR="$R/hsm"
 # shellcheck source=scripts/common.sh
 source "$ROOT/scripts/common.sh"
 # shellcheck source=scripts/ceremony-lib.sh
@@ -85,7 +88,10 @@ make_backup() {
 }
 
 teardown() {
-  compose down -v >/dev/null 2>&1 || true
+  # With the HSM override, so its volume and init service go too.
+  VDNC_SEAL_S=softhsm compose down -v --remove-orphans >/dev/null 2>&1 || true
+  podman rm -f vdnc-hsm_copy vdnc-ceremony_hsm_init vdnc-hsm_plain >/dev/null 2>&1 || true
+  podman volume rm -f vdnc-ceremony_ceremony-s-hsm vdnc-hsm_copy_tokens vdnc-hsm_copy_data >/dev/null 2>&1 || true
   podman network rm vdnc-ceremony >/dev/null 2>&1 || true
   rm -rf "$R"
 }
@@ -110,7 +116,7 @@ fi
   exit 1
 }
 # The real vault-s, as the rehearsal found it: it must look the same at the end.
-real_seal() { bash -c "VDNC_STATE= VDNC_SEAL_NODE=vault-s; source '$S/common.sh'; vault_node vault-s; vault_json | jq -r '\"sealed=\(.sealed) \(.t) of \(.n)\"'"; }
+real_seal() { bash -c "VDNC_STATE= VDNC_SEAL_NODE=vault-s; source '$S/common.sh'; vault_node vault-s; vault_json | jq -r '\"\(.type) sealed=\(.sealed) \(.t) of \(.n)\"'"; }
 real_before=$(real_seal)
 teardown
 mkdir -p "$VDNC_STATE"
@@ -285,6 +291,109 @@ seal_vault_s
 expect_ok "carol and dave unseal vault-s" env BY=carol,dave "$S/vault-unseal.sh"
 expect_ok "root-revoke seal" "$S/root-regen.sh" --revoke seal
 
+if [ "$mode" = --hsm ]; then
+  step "H1 vault-s's HSM: image, PINs, token"
+  hsm_img=$("$S/hsm-image.sh")
+  podman image exists "$hsm_img" || "$S/hsm-build.sh"
+  expect_ok "make hsm-init (scratch PINs and token)" env VDNC_SEAL_S=softhsm "$S/hsm.sh" init
+  expect_ok "make hsm-init again: nothing to do" env VDNC_SEAL_S=softhsm "$S/hsm.sh" init
+  expect_ok "the token holds no keys yet" test "$(hsm_objects)" = 0
+  cluster_id=$(vault_node ceremony-s && vault_json | jq -r .cluster_id)
+
+  step "H2 refusals before the migration"
+  export VDNC_SEAL_S=softhsm
+  expect_fail "switch says softhsm, vault-s still Shamir: make unseal refuses" "$S/vault-unseal.sh"
+  expect_fail "make hsm-migrate refuses without a backup from the last hour" env VDNC_BACKUP_ROOT="$R/no-backups" BY=bob,carol "$S/hsm.sh" migrate
+  rc=0
+  "$S/hsm.sh" migrate </dev/null >/dev/null 2>&1 || rc=$?
+  expect_ok "make hsm-migrate refuses without a terminal and without BY ($rc)" test "$rc" != 0
+  expect_ok "vault-s untouched: Shamir, unsealed" test "$(seal_reported)" = shamir -a "$(vault_node ceremony-s && vault_json | jq -r .sealed)" = false
+
+  step "H3 migrate the scratch vault-s to SoftHSM (two custodians)"
+  make_backup
+  expect_ok "make hsm-migrate by bob and carol" env BY=bob,carol "$S/hsm.sh" migrate
+  expect_ok "vault-s reports pkcs11 with recovery keys" bash -c "source '$S/common.sh'; vault_node ceremony-s; vault_json | jq -e '.type == \"pkcs11\" and .recovery_seal == true' >/dev/null"
+  expect_ok "the custodians' shares carried over: recovery 2 of 3" seal_status_is ceremony-s 2 3
+  echo "  measured: $(hsm_objects) key objects in the token store"
+  expect_ok "Vault created its keys in the token store (2 or more objects)" test "$(hsm_objects)" -ge 2
+  expect_ok "same storage: cluster id unchanged" test "$(vault_node ceremony-s && vault_json | jq -r .cluster_id)" = "$cluster_id"
+  expect_ok "generate_key is off again on the running vault-s" bash -c "podman container inspect vdnc-ceremony_s --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -x VAULT_HSM_GENERATE_KEY=false"
+  expect_ok "make hsm-status agrees" "$S/hsm.sh" status
+  expect_ok "the backup in the migration run holds the token store, PGP to the custodians" test -s "$(find "$VDNC_BACKUP_ROOT" -name hsm.tar.gpg | sort | tail -1)"
+  expect_fail "no PIN inside any secrets.tgz" bash -c "for f in \$(find '$VDNC_BACKUP_ROOT' -name secrets.tgz); do tar -tzf \"\$f\"; done | grep -c 'hsm/'"
+
+  step "H4 restarts need nobody"
+  expect_ok "make hsm-proof: vault-s and ceremony-1 restart, both unseal" "$S/hsm.sh" proof
+  expect_ok "make unseal on an unsealed HSM vault-s: nothing asked" "$S/vault-unseal.sh" </dev/null
+  expect_fail "ceremony live-proof refuses on SoftHSM" env BY=bob,carol "$S/ceremony.sh" live-proof
+
+  step "H5 the custodians still hold root (recovery shares)"
+  expect_ok "rekeys of the seal set now go to sys/rekey-recovery-key" test "$(ceremony_api seal)" = sys/rekey-recovery-key
+  expect_ok "root-regen seal with recovery shares by dave and bob" env BY=dave,bob "$S/root-regen.sh" seal
+  vault_node ceremony-s
+  echo "  measured: sys/sealwrap/rewrap says $(VAULT_TOKEN=$(cat "$VDNC_STATE/root-seal") vault read -format=json sys/sealwrap/rewrap 2>&1 | jq -c '.data // .' 2>/dev/null | head -c 200)"
+  expect_ok "root-revoke seal" "$S/root-regen.sh" --revoke seal
+  expect_ok "make seal-policies on SoftHSM (quorum with recovery shares)" env BY=bob,carol "$S/seal-policies.sh"
+  expect_ok "rekey the seal set (recovery keys) by bob and carol, 2 of 3" env BY=bob,carol "$S/ceremony.sh" rekey seal
+  expect_ok "Vault reports recovery 2 of 3 after the rekey" seal_status_is ceremony-s 2 3
+  expect_ok "root-regen seal with the NEW recovery shares by carol and dave" env BY=carol,dave "$S/root-regen.sh" seal
+  expect_ok "root-revoke seal" "$S/root-regen.sh" --revoke seal
+
+  step "H6 a wrong PIN"
+  cp "$VDNC_HSM_DIR/user-pin" "$R/user-pin.keep"
+  printf 'wrong-pin-0000' >"$VDNC_HSM_DIR/user-pin"
+  hsm_compose restart ceremony-s >/dev/null 2>&1 || true
+  sleep 8
+  expect_fail "with a wrong PIN vault-s does not unseal" bash -c "source '$S/common.sh'; vault_node ceremony-s; vault_json 2>/dev/null | jq -e '.sealed == false' >/dev/null"
+  echo "  measured: container $(vdnc_container_state vdnc-ceremony_s); Vault says: $(podman logs --tail 40 vdnc-ceremony_s 2>&1 | grep -A1 'error parsing Seal' | tail -2 | tr '\n' ' ' | cut -c1-300)"
+  expect_fail "make unseal reports an HSM fault and asks nobody" "$S/vault-unseal.sh" </dev/null
+  cp "$R/user-pin.keep" "$VDNC_HSM_DIR/user-pin"
+  hsm_compose up -d --force-recreate --no-deps ceremony-s >/dev/null 2>&1
+  vault_node ceremony-s
+  expect_ok "the right PIN again: vault-s unseals by itself" vault_wait unsealed 60
+  expect_ok "same data after the wrong PIN" test "$(vault_json | jq -r .cluster_id)" = "$cluster_id"
+
+  step "H7 the token store is lost: restore it from the backup (one custodian)"
+  hsm_compose stop ceremony-s >/dev/null 2>&1
+  hsm_compose rm -f ceremony-s >/dev/null 2>&1
+  podman volume rm -f "$(hsm_volume)" >/dev/null
+  hsm_compose up -d --no-deps ceremony-s >/dev/null 2>&1 || true
+  sleep 8
+  expect_fail "without its token store vault-s does not unseal" bash -c "source '$S/common.sh'; vault_node ceremony-s; vault_json 2>/dev/null | jq -e '.sealed == false' >/dev/null"
+  echo "  measured: container $(vdnc_container_state vdnc-ceremony_s); Vault says: $(podman logs --tail 40 vdnc-ceremony_s 2>&1 | grep 'error parsing Seal' | tail -1 | cut -c1-300)"
+  hsm_compose rm -fs ceremony-s >/dev/null 2>&1
+  podman volume rm -f "$(hsm_volume)" >/dev/null
+  latest=$(dirname "$(find "$VDNC_BACKUP_ROOT" -name hsm.tar.gpg | sort | tail -1)")
+  expect_ok "make hsm-restore from ${latest#"$ROOT"/} (carol decrypts): vault-s unseals on it" env BY=carol "$S/hsm.sh" restore "$latest"
+  expect_fail "make hsm-restore again: refuses, the token store exists" env BY=carol "$S/hsm.sh" restore "$latest"
+  vault_node ceremony-s
+  expect_ok "same data" test "$(vault_json | jq -r .cluster_id)" = "$cluster_id"
+  expect_ok "make hsm-copy-proof: the backup opens a throwaway copy" env BY=dave "$S/hsm.sh" copy-proof "$latest"
+
+  step "H8 the plain image cannot run the pkcs11 stanza"
+  podman rm -f vdnc-hsm_plain >/dev/null 2>&1 || true
+  podman run -d --name vdnc-hsm_plain --network none --user 100:1000 -e VAULT_LICENSE_PATH=/vault/config/vault.hclic \
+    -v "$ROOT/vault/vault-s/config.hcl:/vault/config/config.hcl:ro" -v "$ROOT/vault/vault-s/seal-pkcs11.hcl:/vault/config/seal.hcl:ro" \
+    -v "$ROOT/vault-tls:/vault/config/tls:ro" -v "$ROOT/.secrets/vault/vault.hclic:/vault/config/vault.hclic:ro" \
+    --entrypoint vault "$(vdnc_conf VAULT_ENT_IMAGE)" server -config=/vault/config/config.hcl -config=/vault/config/seal.hcl >/dev/null
+  sleep 5
+  echo "  measured: $(vdnc_container_state vdnc-hsm_plain); Vault says: $(podman logs vdnc-hsm_plain 2>&1 | grep -v '^$' | tail -2 | tr '\n' ' ' | cut -c1-300)"
+  expect_fail "the plain image does not run with a pkcs11 seal" test "$(vdnc_container_state vdnc-hsm_plain)" = running
+  podman rm -f vdnc-hsm_plain >/dev/null 2>&1 || true
+
+  step "H9 the way back to Shamir with the recovery shares"
+  make_backup
+  expect_fail "make hsm-rollback refuses without CONFIRM=yes" env BY=bob,carol "$S/hsm.sh" rollback
+  expect_ok "make hsm-rollback CONFIRM=yes by bob and carol" env CONFIRM=yes BY=bob,carol "$S/hsm.sh" rollback
+  export VDNC_SEAL_S=shamir
+  expect_ok "vault-s runs Shamir again, unseal 2 of 3" bash -c "source '$S/common.sh'; vault_node ceremony-s; vault_json | jq -e '.type == \"shamir\" and .t == 2 and .n == 3 and .sealed == false' >/dev/null"
+  expect_ok "same data" test "$(vault_node ceremony-s && vault_json | jq -r .cluster_id)" = "$cluster_id"
+  compose restart ceremony-1 >/dev/null 2>&1
+  vault_node ceremony-1
+  expect_ok "ceremony-1 restarted and unsealed through the Shamir vault-s" vault_wait unsealed 60
+  expect_ok "rekeys of the seal set go to sys/rekey again" test "$(ceremony_api seal)" = sys/rekey
+fi
+
 step "12 nothing secret in the rehearsal's own output"
 patterns="$R/patterns"
 : >"$patterns"
@@ -292,6 +401,7 @@ for c in bob carol dave; do share_decrypt "$VDNC_CEREMONY_DIR/seal" "$c" 2>/dev/
 for c in bob carol; do share_decrypt "$VDNC_CEREMONY_DIR/vault" "$c" 2>/dev/null >>"$patterns" && echo >>"$patterns"; done
 tar -xOzf "$(find "$VDNC_BACKUP_ROOT" -name secrets.tgz | sort | head -1)" vault/seal-init.json vault/vault-init.json |
   jq -r '.root_token, (.unseal_keys_b64 // [])[], (.unseal_keys_hex // [])[], (.recovery_keys_b64 // [])[], (.recovery_keys_hex // [])[]' >>"$patterns"
+for f in "$VDNC_HSM_DIR/user-pin" "$VDNC_HSM_DIR/so-pin"; do [ -s "$f" ] && { cat "$f"; echo; } >>"$patterns"; done
 sed -i '' '/^$/d' "$patterns"
 expect_ok "$(wc -l <"$patterns" | tr -d ' ') shares, keys and tokens collected to search for" test "$(wc -l <"$patterns" | tr -d ' ')" -ge 9
 expect_fail "none of them appears in the log" grep -F -c -f "$patterns" "$LOG"
@@ -305,4 +415,9 @@ step "13 the real lab was not touched"
 expect_ok "real vault-s unsealed, still $real_before" test "$(real_seal)" = "$real_before"
 
 printf '\nrehearsal: %d passed, %d failed\n' "$pass" "$fail"
-[ "$fail" = 0 ]
+[ "$fail" = 0 ] || exit 1
+# make hsm-migrate requires a pass today on the image it will run.
+if [ "$mode" = --hsm ]; then
+  printf '%s %s\n' "$(date -u +%F)" "$(podman image inspect "$("$S/hsm-image.sh")" --format '{{.Id}}')" >"$ROOT/.secrets/hsm-rehearsal-pass"
+  echo "rehearsal: HSM pass recorded for make hsm-migrate (.secrets/hsm-rehearsal-pass)"
+fi

@@ -85,6 +85,10 @@ nothing. The `ldap-acl` scenario removes exactly the rotator's write clause.
   PGP custodians; for now one person holds the three stand-in keys, so it
   shows the mechanism, not the separation. Production anchors vault-s in an
   HSM or cloud KMS.
+- `VDNC_SEAL_S=softhsm` (`docs/bootstrap-hsm.md`) anchors vault-s in
+  SoftHSM: a software HSM in the same Podman VM, its PIN in `.secrets/hsm/`
+  on the same disk. It shows the pkcs11 mechanism and unattended restarts; it
+  does not keep the key away from the host the way a network HSM does.
 - The host containers run with `sudo` and setuid binaries, so without
   `no-new-privileges`; `cap_drop: ALL` plus ten capabilities.
 - Keycloak runs in dev mode over HTTP on loopback; the lab-only `dance-cli`

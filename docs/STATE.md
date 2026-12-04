@@ -582,3 +582,73 @@ only, and `make ssh` retries once when sshpass reports the password refused
 times, `make probe` 56/56, `make verify` 76/76, lint clean; no
 keyboard-interactive login since. The documented `vault login` now uses
 `-no-print`.
+
+## 16 to 21: vault-s on SoftHSM, v3 add-on (2026-12-04)
+
+Source `input/v3/softhsm-seal.md`, prompts 16 to 21 (written in this
+session). vault-s moves from Shamir to `seal "pkcs11"` on SoftHSM; the
+custodians' shares become its recovery keys.
+
+Done:
+
+- 16: `docs/bootstrap-hsm.md` (switch, four combinations, the HSM ladder,
+  backups, the Vault docs quoted), threat model S9, S10, L12 to L14.
+- 17: `images/vault-hsm/` (Vault `.hsm` image plus `libsofthsm2.so` and
+  `softhsm2-util` from Rocky 10, arm64, `ldd` checked at build),
+  `scripts/hsm-image.sh` (the name follows the pin), `scripts/hsm-build.sh`,
+  `scripts/hsm-token-init.sh`, `vault/vault-s/seal-pkcs11{,-disabled}.hcl`;
+  `vault-server.sh` reads the PIN file into `VAULT_HSM_PIN`.
+- 18: `VDNC_SEAL_S=shamir|softhsm`, `scripts/hsm-lib.sh` (seal mode and
+  guard, token store, PINs, encrypted backup and restore), wired into
+  `ceremony-lib.sh` (guard, rekey API, `CEREMONY_MIGRATE`); `compose.sh`
+  layers `compose/{seal,ceremony}/compose.hsm.yaml`; `vault-unseal.sh`,
+  `ceremony.sh`, `backup.sh`, `verify.sh`, `doctor.sh`, `clean-slate.sh`
+  know the mode; `seal-admin` gains `sys/rekey-recovery-key/*`.
+- 19: `make hsm-rehearsal` (`ceremony-rehearsal.sh --hsm`): 119 checks.
+- 20: `scripts/hsm.sh` (status, init, migrate, proof, copy-proof, restore,
+  rollback) and the Make targets.
+- 21: `make update` reports the `.hsm` tag; `make upgrade` on SoftHSM builds
+  the candidate's HSM image and opens a live copy of vault-s on it, needs no
+  custodians, expects `+ent.hsm` from vault-s.
+
+Validated: `make hsm-rehearsal` 119/119 (third run; the first two found the
+bugs below), `make test-unit` (ceremony 36), `make lint` clean. The user ran
+`make hsm-init`, `make backup`, `make hsm-migrate` with two custodians (all five
+rungs, copy proof passed), `make hsm-status` exit 0, then `make down && make
+up` with no custodian: vault-s came up unsealed. `make verify` 78/78 (after
+the healthcheck fix below), `make doctor` clean, `make probe` 56/56, `make
+proof` passes, `make update`, `GATE_ONLY=1 make upgrade VERSION=2.2.2-ent`
+(plugin gate and HSM gate, 163 s, nothing left behind), `make rotation-test` 24/24 on SoftHSM (the first clean run since 2.2.1).
+
+Bugs found on the way:
+
+- The copy proof first compared cluster ids; a Raft snapshot does not carry
+  one, so every copy differs. It now compares the recovery threshold and
+  shares (the copy is initialised 1 of 1) and checks the copy's own root
+  token is gone.
+- With that check, a copy restarted right after `snapshot restore -force`
+  returned kept its own data once (inside `hsm-migrate`), while the same
+  backup passed a minute later. The restore lands asynchronously; the proof
+  now waits until the copy's own root token stops working, then restarts.
+- `ceremony_backup_gate` took only the newest backup folder; the migration's
+  own `*-hsm` folder has no `secrets.tgz` and hid the full backup before it.
+- The `.hsm` image (RHEL 10) has `curl`, not `wget`: the compose healthcheck
+  reported vault-s unhealthy while it served. The HSM override has its own.
+
+Learned (Vault 2.2.2+ent.hsm, SoftHSM 2.6.1):
+
+- **Shamir to pkcs11 keeps the shares**: recovery 2 of 3, the same PGP
+  shares. `sys/unseal` with `"migrate": true` per share.
+- **Vault creates two objects** (AES and HMAC key) with `generate_key`;
+  `VAULT_HSM_GENERATE_KEY` and `VAULT_HSM_TOKEN_LABEL` work as environment
+  variables in place of the stanza.
+- **No libltdl needed**; the plain image refuses: `KMS type 'pkcs11'
+  requires the Vault Enterprise HSM binary`.
+- **Wrong PIN**: `error logging in to HSM: pkcs11: 0xA0: CKR_PIN_INCORRECT`,
+  vault-s exits, data untouched. **No token store**: `slot not found;
+  available slots are [0]`.
+- **Seal wrapping turns on** with pkcs11: `sys/sealwrap/rewrap` processed
+  364 to 376 entries, 0 failed.
+- **A manually sealed auto-unseal Vault stays sealed** until a restart.
+- **The way back works**: `disabled = "true"` on the pkcs11 stanza plus two
+  recovery shares with `-migrate` gives Shamir 2 of 3 again.

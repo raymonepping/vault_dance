@@ -47,6 +47,13 @@ ceremony-rehearsal` drills all of it on throwaway nodes; with the three
 stand-in keys on one Mac it illustrates the separation rather than enforcing
 it.
 
+Since 0.3.0 vault-s can run on a soft HSM (`VDNC_SEAL_S=softhsm`,
+`docs/bootstrap-hsm.md`): Vault Enterprise's `.hsm` build with SoftHSM, the
+custodians' shares migrated into recovery keys. vault-s then restarts with
+nobody present, while root and rekeys still take two custodians. `make
+hsm-rehearsal` drills the migration, a wrong PIN, a lost token store and the
+way back on throwaway nodes.
+
 It only illustrates scale and Active Directory: OpenLDAP is not AD (account
 unlock is AD-only), and two hosts are not a fleet. HashiCorp positions local
 account rotation for a narrow class of accounts (break-glass, local admin),
@@ -146,6 +153,7 @@ make update              # a newer Vault Enterprise build? (read-only; make upgr
 | `docs/operations.md` | Every make target, recovery recipes |
 | `docs/scenarios.md` | The three failure stories, measured |
 | `docs/capabilities.md` | What the running Vault answered (`make probe`) |
+| `docs/bootstrap-hsm.md` | vault-s on SoftHSM: switch, ladder, measured facts |
 | `docs/STATE.md` | Build log and what was learned |
 | `docs/index.md` | The three Medium articles about this lab |
 | `DESIGN.md` | The console's design rules (Vault daylight glass) |

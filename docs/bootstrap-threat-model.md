@@ -17,6 +17,8 @@ not attacks.
 | S6 | scoped tokens | `.secrets/vault/tokens/{seal-admin,terraform,operator}` | the same |
 | S7 | custodian private keys and passphrases | none | `.secrets/custodians/<name>/gnupg` (passphrase-protected); passphrases in a password manager |
 | S8 | a decrypted share | none | a shell variable for one call, never a file |
+| S9 | HSM user PIN and SO PIN (v3, `VDNC_SEAL_S=softhsm`) | none | `.secrets/hsm/` (0600); the user PIN in vault-s's process environment |
+| S10 | HSM token store: the AES and HMAC keys that open vault-s (v3) | none | volume `vault-s-hsm`; non-exportable keys, but the SoftHSM files are the keys |
 
 ## Leak paths
 
@@ -33,6 +35,9 @@ not attacks.
 | L9 | git | all | `.secrets/` and `backups/` are ignored; gitleaks runs in CI. Custodian public keys and fingerprints stay in `.secrets/custodians/` too: their UIDs name real people. |
 | L10 | a swapped public key | S1, S2 | Fingerprints are pinned at intake after proof of possession. Every rekey re-checks every key file against its pin and checks that Vault encrypted share *i* to pinned key *i*. |
 | L11 | a share nobody can open | availability of S1 | The safety ladder in `docs/bootstrap-ceremony.md`: rehearsal, proof of possession, a fresh backup, `-verify`, all custodians decrypt before Vault commits. |
+| L12 | `podman inspect`, compose files | S9 | The PIN is read from a file by the entrypoint into `VAULT_HSM_PIN`, never set in compose. It stays readable in `/proc/<pid>/environ` inside the container for its own user: accepted, stated. |
+| L13 | a backup in HSM mode | S9, S10, then all of vault-s and the cluster | Token store plus PIN plus snapshot open vault-s with nobody present. In HSM mode the token store and `.secrets/hsm/` are PGP-encrypted to the three pinned custodians in every backup (`docs/bootstrap-hsm.md`). |
+| L14 | losing the token store | availability of vault-s, then the cluster | The HSM ladder in `docs/bootstrap-hsm.md`: back up the key in the migration run, prove the backup opens a scratch copy, keep a rehearsed way back to Shamir. Recovery shares cannot unseal. |
 
 ## What PGP cannot fix
 

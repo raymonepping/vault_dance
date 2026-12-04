@@ -1,0 +1,35 @@
+# compose/ceremony/compose.hsm.yaml: the scratch vault-s on SoftHSM, for
+# make hsm-rehearsal and make upgrade's HSM gate. Same image, stanza and
+# entrypoint as the real one; its own token store and PINs under
+# .secrets/rehearsal/hsm/. scripts/compose.sh layers it when VDNC_SEAL_S is
+# softhsm.
+
+services:
+  ceremony-s:
+    image: ${VDNC_HSM_IMAGE}
+    environment:
+      VAULT_HSM_TOKEN_LABEL: ${VDNC_HSM_TOKEN_LABEL}
+      VAULT_HSM_GENERATE_KEY: "${VDNC_HSM_GENERATE_KEY:-false}"
+    volumes:
+      - ceremony-s-hsm:/vault/hsm/tokens
+      - ../../vault/vault-s/${VDNC_HSM_SEAL_FILE:-seal-pkcs11.hcl}:/vault/config/seal.hcl:ro
+      - ../../.secrets/rehearsal/hsm/user-pin:/run/secrets/hsm-pin:ro
+
+  ceremony-hsm-init:
+    image: ${VDNC_HSM_IMAGE}
+    container_name: vdnc-ceremony_hsm_init
+    profiles: ["hsm-init"]
+    user: "100:1000"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["/bin/sh", "/vdnc/hsm-token-init.sh"]
+    environment:
+      HSM_TOKEN_LABEL: ${VDNC_HSM_TOKEN_LABEL}
+    volumes:
+      - ceremony-s-hsm:/vault/hsm/tokens
+      - ../../scripts/hsm-token-init.sh:/vdnc/hsm-token-init.sh:ro
+      - ../../.secrets/rehearsal/hsm:/run/secrets/hsm:ro
+
+volumes:
+  ceremony-s-hsm: {}
