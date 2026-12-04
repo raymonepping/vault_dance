@@ -4,9 +4,9 @@
 
 ```text
 network vdnc-internal                        every Vault listener: TLS 1.3, lab CA
- ├─ seal      vault-s     Vault Enterprise 2.2.1, Raft, Shamir 1/1
+ ├─ seal      vault-s     Vault Enterprise (pinned in config/defaults.conf), Raft, Shamir 2 of 3
  │                        transit key `autounseal`; token role `autounseal`
- ├─ vault     vault-1..3  Vault Enterprise 2.2.1, one Raft cluster (retry_join)
+ ├─ vault     vault-1..3  Vault Enterprise (same pin), one Raft cluster (retry_join)
  │                        seal "transit" on vault-s, one seal token per node
  │                        os/ (plugin), ldap/, ldap-self/, kv/, auth ldap, jwt, approle
  ├─ identity  openldap    dc=dance,dc=lab (osixia/openldap 1.5.0)
@@ -17,7 +17,11 @@ network vdnc-internal                        every Vault listener: TLS 1.3, lab 
 ```
 
 Five compose projects (`vdnc-<stack>`), one network, every name prefixed
-`vdnc-`. `scripts/compose.sh` is the only way they are started.
+`vdnc-`. `scripts/compose.sh` is the only way they are started. A sixth,
+`ceremony`, exists only while `make ceremony-rehearsal` or the gate of
+`make upgrade` runs: a scratch vault-s and one scratch cluster node
+(`vdnc-ceremony_s`, `vdnc-ceremony_1`) on their own network `vdnc-ceremony`,
+answering to `vault-s` and `vault-1` there so the real configs apply.
 
 ## Who does what
 
@@ -35,7 +39,8 @@ A Transit-sealed node whose seal Vault is unreachable exits at start, so the
 order is make's job:
 
 1. `vault-s`, then `make unseal` (the only manual unseal, done for you by
-   `make up`).
+   `make up`; in ceremony mode two custodians do it,
+   `docs/bootstrap-ceremony.md`).
 2. `vault-1..3`: each reads its own seal token from
    `.secrets/vault/seal/vault-N` and unseals through vault-s. `make up` waits
    for a leader, not only for unsealed nodes.
@@ -46,17 +51,24 @@ order is make's job:
 
 ## Seal tokens
 
-Each cluster node has its own periodic orphan token (720h period) from the
-token role `autounseal` on vault-s, allowed only `transit/encrypt` and
-`transit/decrypt` on `autounseal`. Vault renews it while the node runs.
+Each cluster node has its own orphan token from the token role `autounseal`
+on vault-s, allowed `transit/encrypt` and `transit/decrypt` on `autounseal`,
+plus `auth/token/lookup-self` and `auth/token/renew-self`. The node renews
+the token itself: at start, then about every two thirds of its TTL; each
+renewal resets the TTL to the role's `token_period` (720h).
+
+The two self paths matter. The role sets `token_no_default_policy`, so until
+2026-12-04 the tokens could not look themselves up, the transit seal never
+renewed them and said nothing (the nodes log at `warn`), and all three were
+a day from their 30-day expiry. The seal decides at start whether it can
+renew: a policy change reaches a node only after it restarts. On 2.2.1 the
+token's own `period` stays empty for a role token; that is expected.
+
 `make seal-token-rotate NODE=vault-2` replaces one node's token and recreates
 only that node; the other two are untouched. `make seal-token-status` shows
-each token's TTL.
-
-**vault-s is a runtime dependency, not only an unseal dependency.** Vault
-Enterprise seal-wraps sensitive values by default, which needs the seal at
-runtime too. Stopping vault-s does not seal the cluster at once, but a node
-that restarts cannot come back, and seal-wrapped writes fail.
+each token's TTL and last renewal and fails on a token its node never
+renewed. `make seal-policies` writes `vault/policies/autounseal.hcl` and
+`seal-admin.hcl` to vault-s (it needs a root there: two custodians).
 
 ## The rotation manager
 

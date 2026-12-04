@@ -7,11 +7,13 @@
 set -euo pipefail
 umask 077
 VDNC_ROOT=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-VDNC_STATE="$VDNC_ROOT/.secrets/vault"
+# The rehearsal (make ceremony-rehearsal) points these at its throwaway nodes.
+VDNC_STATE=${VDNC_STATE:-"$VDNC_ROOT/.secrets/vault"}
 export VAULT_CACERT="$VDNC_ROOT/vault-tls/ca-chain.pem"
 unset VAULT_SKIP_VERIFY VAULT_NAMESPACE VAULT_TOKEN VAULT_TLS_SERVER_NAME
 
-VDNC_CLUSTER_NODES="vault-1 vault-2 vault-3"
+VDNC_CLUSTER_NODES=${VDNC_CLUSTER_NODES:-"vault-1 vault-2 vault-3"}
+VDNC_SEAL_NODE=${VDNC_SEAL_NODE:-vault-s}
 
 # Effective config value: .env overrides config/defaults.conf.
 vdnc_conf() {
@@ -24,8 +26,8 @@ vdnc_conf() {
 # Cluster a node belongs to: "seal" (vault-s) or "vault" (vault-1..3).
 vault_cluster_of() {
   case "$1" in
-  vault-s) echo seal ;;
-  vault-1 | vault-2 | vault-3) echo vault ;;
+  vault-s | ceremony-s) echo seal ;;
+  vault-1 | vault-2 | vault-3 | ceremony-1) echo vault ;;
   *)
     echo "Unknown Vault node: $1" >&2
     return 1
@@ -33,7 +35,14 @@ vault_cluster_of() {
   esac
 }
 
-vault_container() { printf 'vdnc-%s' "$1"; }
+# vdnc-vault-1 as built; the rehearsal's nodes follow the one-dash rule
+# (vdnc-ceremony_s, vdnc-ceremony_1).
+vault_container() {
+  case "$1" in
+  ceremony-*) printf 'vdnc-ceremony_%s' "${1#ceremony-}" ;;
+  *) printf 'vdnc-%s' "$1" ;;
+  esac
+}
 
 vault_port_of() {
   case "$1" in
@@ -41,6 +50,8 @@ vault_port_of() {
   vault-1) vdnc_conf VDNC_PORT_VAULT_1 ;;
   vault-2) vdnc_conf VDNC_PORT_VAULT_2 ;;
   vault-3) vdnc_conf VDNC_PORT_VAULT_3 ;;
+  ceremony-s) vdnc_conf VDNC_PORT_CEREMONY_S ;;
+  ceremony-1) vdnc_conf VDNC_PORT_CEREMONY_1 ;;
   *)
     echo "Unknown Vault node: $1" >&2
     return 1

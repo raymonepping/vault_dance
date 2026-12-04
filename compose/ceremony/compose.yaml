@@ -1,0 +1,62 @@
+# compose/ceremony/compose.yaml: the throwaway pair of make ceremony-rehearsal.
+#
+# A scratch vault-s (Shamir) and one scratch cluster node that auto-unseals
+# through it, on their own network. They answer to the hostnames vault-s and
+# vault-1 there, so the real configs and the lab certificate apply unchanged.
+# Nothing else uses them; the rehearsal removes them with their volumes.
+
+x-vault: &vault
+  image: ${VAULT_ENT_IMAGE}
+  user: "100:1000"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  entrypoint: ["/bin/sh", "/vdnc/vault-server.sh"]
+  restart: "no"
+  environment:
+    VAULT_ADDR: https://127.0.0.1:8200
+    VAULT_CACERT: /vault/config/tls/ca-chain.pem
+    VAULT_LICENSE_PATH: /vault/config/vault.hclic
+
+services:
+  ceremony-s:
+    <<: *vault
+    container_name: vdnc-ceremony_s
+    hostname: vault-s
+    mem_limit: 512m
+    ports: ["127.0.0.1:${VDNC_PORT_CEREMONY_S}:8200"]
+    networks:
+      default: { aliases: [vault-s] }
+    volumes:
+      - ceremony-s-data:/vault/file
+      # A copy (the rehearsal writes it), so make seal-admin-grant can be
+      # rehearsed without touching the real vault-s's config.
+      - ../../.secrets/rehearsal/vault-s.hcl:/vault/config/config.hcl:ro
+      - ../../vault-tls:/vault/config/tls:ro
+      - ../../scripts/vault-server.sh:/vdnc/vault-server.sh:ro
+      - ../../.secrets/vault/vault.hclic:/vault/config/vault.hclic:ro
+
+  ceremony-1:
+    <<: *vault
+    container_name: vdnc-ceremony_1
+    hostname: vault-1
+    mem_limit: 1g
+    ports: ["127.0.0.1:${VDNC_PORT_CEREMONY_1}:8200"]
+    networks:
+      default: { aliases: [vault-1] }
+    volumes:
+      - ceremony-1-data:/vault/file
+      - ceremony-1-logs:/vault/logs
+      - ../../vault/vault-1/config.hcl:/vault/config/config.hcl:ro
+      - ../../vault-tls:/vault/config/tls:ro
+      - ../../scripts/vault-server.sh:/vdnc/vault-server.sh:ro
+      - ../../.secrets/vault/vault.hclic:/vault/config/vault.hclic:ro
+      - ../../.secrets/rehearsal/seal-token:/run/secrets/transit-token:ro
+
+networks:
+  default:
+    name: vdnc-ceremony
+
+volumes:
+  ceremony-s-data: {}
+  ceremony-1-data: {}
+  ceremony-1-logs: {}

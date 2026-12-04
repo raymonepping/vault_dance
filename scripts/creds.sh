@@ -38,15 +38,22 @@ gen_password() { # 24 characters the initial-password path accepts everywhere
 
 # PASS or FAIL: log in over SSH with a password read from stdin. The host key
 # must match .secrets/hosts/known_hosts; the password never reaches argv.
+# One retry after two seconds, same password: about one login in several
+# hundred is refused by sshd/PAM (always as keyboard-interactive) and the same
+# password passes seconds later, away from any rotation (measured 2026-12-04).
+# A wrong password still fails twice.
 ssh_login() { # <host> <user>  (password on stdin)
-  local pw out
+  local pw out try
   IFS= read -r pw || true
-  if out=$(sshpass -d 3 ssh -o BatchMode=no -o PubkeyAuthentication=no \
-    -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 \
-    -o UserKnownHostsFile="$VDNC_ROOT/.secrets/hosts/known_hosts" -o StrictHostKeyChecking=yes \
-    -o ConnectTimeout=5 -p "$(ssh_port_of "$1")" "$2@127.0.0.1" 'id -un' 3<<<"$pw" </dev/null 2>&1); then
-    [ "$out" = "$2" ] && echo PASS && return 0
-  fi
+  for try in 1 2; do
+    if out=$(sshpass -d 3 ssh -o BatchMode=no -o PubkeyAuthentication=no \
+      -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 \
+      -o UserKnownHostsFile="$VDNC_ROOT/.secrets/hosts/known_hosts" -o StrictHostKeyChecking=yes \
+      -o ConnectTimeout=5 -p "$(ssh_port_of "$1")" "$2@127.0.0.1" 'id -un' 3<<<"$pw" </dev/null 2>&1); then
+      [ "$out" = "$2" ] && echo PASS && return 0
+    fi
+    [ "$try" = 2 ] || sleep 2
+  done
   echo "FAIL"
   return 1
 }

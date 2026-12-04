@@ -71,6 +71,26 @@ Only `ops-breakglass` is touched. For a parent-managed account the minimum
 age should not matter, because `chpasswd` runs as root and password aging
 does not restrict root; the lab does not test that.
 
+## Murder on the Dance Floor (break-glass)
+
+Ceremony mode only (`docs/bootstrap-ceremony.md`). Something went badly
+wrong and an operator needs root. Nobody holds one, and nobody can make one
+alone.
+
+- **What happens:** `make drill-break-glass`. Two of the three custodians
+  decrypt their recovery key shares; `generate-root` (OTP) rebuilds root;
+  root reads the audit devices and writes one marker under
+  `kv/dance/drill/`; root is revoked. `make drill-evidence` then prints the
+  audit trail: the generate-root calls under the `operator` token, every
+  request the rebuilt root made (matched by the HMAC of its accessor), and
+  its own revoke.
+- **One custodian missing:** the other two complete it. Rehearsed with
+  alice's key deleted (`make ceremony-rehearsal`, step 10b).
+- **What it proves:** root exists only for the minutes of the drill, only
+  through a quorum, and everything it did is on record.
+- **What it only illustrates:** all custodians sit at one Mac; the end of
+  the chain is a laptop, not an HSM.
+
 ## Afterwards
 
 `make rotation-test` ends by proving every credential. `make demo-reset`

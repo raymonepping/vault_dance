@@ -39,6 +39,14 @@ account out. Measured on 2.2.1 (`docs/capabilities.md`):
   platform. Ubuntu 24.04 worked in every test here, but it is outside that
   line.
 
+Since 0.2.0 it also proves a bootstrap ceremony (`docs/bootstrap-ceremony.md`):
+the unseal and recovery keys split 2 of 3 across PGP custodians, no plaintext
+key left anywhere, root only through two custodians, a lost key survived, a
+swapped key refused, every step after bootstrap in the audit log. `make
+ceremony-rehearsal` drills all of it on throwaway nodes; with the three
+stand-in keys on one Mac it illustrates the separation rather than enforcing
+it.
+
 It only illustrates scale and Active Directory: OpenLDAP is not AD (account
 unlock is AD-only), and two hosts are not a fleet. HashiCorp positions local
 account rotation for a narrow class of accounts (break-glass, local admin),
@@ -124,6 +132,8 @@ make test-ui             # Playwright, signed in through the real Keycloak form,
 make rotation-test       # every scenario end to end; each case must heal (about 20 minutes)
 make probe               # every Vault call the lab uses, on scratch mounts
 make lint                # shellcheck, terraform fmt and validate, ansible-lint
+make ceremony-rehearsal  # the bootstrap ceremony and its failure drills, throwaway nodes
+make update              # a newer Vault Enterprise build? (read-only; make upgrade VERSION=)
 ```
 
 ## Where things are
@@ -135,7 +145,7 @@ make lint                # shellcheck, terraform fmt and validate, ansible-lint
 | `docs/security-model.md` | Identities, tokens, what each may do, lab limits |
 | `docs/operations.md` | Every make target, recovery recipes |
 | `docs/scenarios.md` | The three failure stories, measured |
-| `docs/capabilities.md` | What Vault 2.2.1 answered (`make probe`) |
+| `docs/capabilities.md` | What the running Vault answered (`make probe`) |
 | `docs/STATE.md` | Build log and what was learned |
 | `DESIGN.md` | The console's design rules (Vault daylight glass) |
 | `config/defaults.conf` | Image pins, ports; override in `.env` |

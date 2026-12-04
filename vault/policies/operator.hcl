@@ -1,7 +1,8 @@
 # operator (cluster): what the lab's scripts do at runtime. Register the
 # plugin, onboard and prove credentials, run the scenarios, step down, read
 # status. It cannot change policies, auth methods or mounts (Terraform's job),
-# and it cannot generate a root token.
+# and it cannot generate a root token on its own: only with the recovery key
+# shares (make root-regen, the ceremony).
 
 # Plugin catalog (register needs sudo).
 path "sys/plugins/catalog" {
@@ -126,4 +127,15 @@ path "auth/token/lookup" {
 
 path "identity/*" {
   capabilities = ["read", "list"]
+}
+
+# Bootstrap ceremony and make root-regen. Vault 2.2 authenticates rekey and
+# generate-root: they need this token AND the recovery key shares. The token
+# alone can only start or cancel an attempt.
+path "sys/rekey-recovery-key/*" {
+  capabilities = ["read", "update", "delete"]
+}
+
+path "sys/generate-root/*" {
+  capabilities = ["read", "update", "delete"]
 }

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.0 (2026-12-04)
+
+Bootstrap ceremony and upgrades.
+
+- Ceremony mode (`VDNC_CEREMONY`, default off): the vault-s unseal keys and
+  the cluster recovery keys split 2 of 3 across PGP custodians with
+  `rekey -verify`; no plaintext key left; `make unseal` and `make
+  root-regen` take custodians (`BY=` or the terminal) and stop cleanly
+  without a terminal. Custodian keygen with pinentry, proof of possession,
+  pinned fingerprints, handover by a fresh rekey.
+- `make ceremony-rehearsal`: the whole flow and its failure drills (no
+  backup, swapped key, a custodian who cannot decrypt, a lost key, the
+  switch off, no terminal, handover) on throwaway nodes, plus a leak scan of
+  its output and of the scratch audit log.
+- `make drill-break-glass` and `make drill-evidence` ("Murder on the Dance
+  Floor").
+- `make update` (Docker Hub, read-only) and `make upgrade VERSION=`
+  (plugin gate on scratch nodes, backup, rolling, vault-s last, re-pin).
+  The lab now runs Vault Enterprise 2.2.2; `make verify` checks every node
+  against the pin instead of a fixed version.
+- Fix: Vault 2.2 authenticates `sys/generate-root` and rekey. `operator`
+  (Terraform) and, for new bootstraps, `seal-admin` carry the paths;
+  `make root-regen` sends the token. On a running lab the vault-s policy
+  still lacks them: `make seal-admin-grant` adds them once through a
+  minutes-long, rehearsed `enable_unauthenticated_access` window.
+- Fix: the cluster nodes never renewed their seal tokens. The `autounseal`
+  role sets `token_no_default_policy`, so a token could not look itself up
+  or renew; the transit seal gave up silently and every token would have
+  died after 30 days. `autounseal.hcl` now grants `lookup-self` and
+  `renew-self`; `make seal-policies` writes it to vault-s, a restart per
+  node applies it. `make seal-token-status` (and so `make verify` and
+  `make doctor`) fails on a token its node never renewed.
+- `docs/bootstrap-ceremony.md`, `docs/bootstrap-threat-model.md`.
+
 ## 0.1.0 (2026-11-05)
 
 First version.

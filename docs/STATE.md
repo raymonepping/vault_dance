@@ -416,3 +416,157 @@ Learned:
   (`Failed keyboard-interactive/pam`, 11:28:26 UTC) while the proof 11
   seconds later passed with Vault's password, and six retries succeeded.
   Not reproduced, cause unknown.
+
+## 10 to 15: Bootstrap ceremony and upgrades, v2 add-on (2026-12-04)
+
+Source `input/v2/` (written by a session that never saw this repo: it
+assumed Ansible runs init; here `vault-bootstrap.sh` does, root is already
+revoked, and the running lab is rekeyed in place, never re-initialised).
+
+Done:
+
+- 10: `docs/bootstrap-threat-model.md` (eight secrets, eleven leak paths),
+  `docs/bootstrap-ceremony.md` (custodians, layout, switch, safety ladder,
+  runbook, measured facts, the vault-s token gap).
+- 11: `scripts/ceremony-lib.sh` (state, guard, custodians, `custodian_gpg`,
+  share shape, `vault_call`, `ceremony_submit`, backup gate),
+  `scripts/custodian.sh` (keygen, intake), `scripts/ceremony.sh` (status,
+  selftest, rekey, cancel, live-proof). `vault-unseal.sh` and `root-regen.sh`
+  take custodians in ceremony state; `vault-bootstrap.sh` unseals through
+  `vault-unseal.sh`; `verify.sh`, `doctor.sh`, `backup.sh`, `clean-slate.sh`
+  know ceremony mode. `VDNC_CEREMONY=off`, `VDNC_CEREMONY_THRESHOLD=2` in
+  `config/defaults.conf`. `tests/ceremony-lib.test.sh` in `make test-unit`.
+- 12: `compose/ceremony` and `scripts/ceremony-rehearsal.sh` (64 checks).
+- 13: the rekey tooling. Not run on the lab: it needs the user's custodian
+  keys and passphrases, and vault-s needs the decision below.
+- 14: `scripts/drill.sh` (break-glass, evidence); rehearsed on the scratch
+  cluster.
+- 15: `scripts/vault-update.sh`, `scripts/vault-upgrade.sh`.
+
+Validated: `make ceremony-rehearsal` 64/64 (several runs, the last two
+clean), `make test-unit` (ceremony 16, API 19, web 3), `make verify` 68/68
+with the switch off, `make doctor` clean, `make tf-plan-all` clean after
+applying the new `operator` policy, `make lint` clean, `make unseal`
+unchanged ("already unsealed"), `make update` (2.2.2-ent is out),
+`GATE_ONLY=1 make upgrade VERSION=2.2.2-ent` (the OS plugin mounts on
+2.2.2+ent; scratch pair removed).
+
+Not run: `make custodian-keygen` (pinentry, the user's passphrases), `make
+ceremony-rekey`, `make ceremony-live-proof`, `make drill-break-glass` on the
+lab, `make upgrade` on the lab (the user's closing step).
+
+**The vault-s token gap.** Vault 2.2 authenticates rekey and generate-root.
+The running vault-s's `seal-admin` policy lacks the paths and only root
+could add them (`make root-regen CLUSTER=seal` never worked on 2.2.1; prompt
+02 left it unvalidated). The user chose a one-time window over a rebuild:
+`make seal-admin-grant`, rehearsed in step 2b (71/71).
+
+Afterwards, the user's first `make custodian-keygen` failed: pinentry had
+no terminal. Fixed: `custodian_tty` (`ps -o tty=`), gpg's error shown, a
+failed keygen keeps nothing.
+
+Learned:
+
+- **Vault 2.2.0 authenticates `sys/rekey/*`, `sys/rekey-recovery-key/*` and
+  `sys/generate-root/*`.** `read`, `update`, `delete` on those paths suffice
+  (no `sudo`); `enable_unauthenticated_access` (top level, SIGHUP) restores
+  the old behaviour. `sys/unseal` needs no token.
+- **GnuPG cannot run its agent under `.secrets/custodians/<name>/gnupg`**
+  ("No agent running"): the socket path is too long on macOS (95 characters
+  already fail). A short symlink in `$TMPDIR` works.
+- **`curl -H @<(...)` kept in a bash array** opens the descriptor too early;
+  curl then fails "error encountered when reading a file". The process
+  substitution must sit on curl's own command line.
+- With `require_verification`, the old key keeps working until the
+  verification completes; a cancelled rekey leaves it valid. A decrypted
+  share is 33 bytes (hex). An auto-unsealed node's `sys/seal-status` reports
+  the recovery `t` and `n`.
+- A cluster node keeps serving while vault-s is sealed, restarts and
+  unseals itself once vault-s is unsealed again.
+- Shell variables beat `--env-file` in `podman compose` (Docker Compose
+  2.39): `VAULT_ENT_IMAGE=... compose.sh ...` runs a candidate image.
+- **pinentry-curses needs the real terminal device.** Inside a pipe `tty`
+  says "not a tty"; on macOS `tty </dev/tty` says `/dev/tty`, which the
+  gpg-agent daemon cannot open ("Device not configured"). `ps -o tty= -p $$`
+  gives `ttys000`. It also needs `TERM` and a real window size.
+- `enable_unauthenticated_access` appended in place to a single-file bind
+  mount takes effect on SIGHUP, and is gone again after the restore and a
+  second SIGHUP (measured on the scratch vault-s).
+- One `make doctor` run reported "a proof fails"; `make proof` right after
+  passed all nine and doctor was clean: a proof caught mid-rotation.
+
+### Afterwards: seal tokens that were never renewed (2026-12-04)
+
+After the user's ceremony (both sets 2 of 3, live proof passed, `make
+verify` 76/76), `make seal-token-status` showed about 24 hours left on all
+three seal tokens: issued 2026-11-05 with a 30-day TTL, never renewed,
+expiring 2026-12-05 09:14 UTC. The user rotated all three (30 more days).
+
+Cause, measured on the scratch pair:
+
+| Token | period | default policy (lookup-self, renew-self) | renewed by the node |
+| --- | --- | --- | --- |
+| role, as built | no | no | no |
+| role, `-period` (root only) | yes | no | no |
+| role, default policy | no | yes | yes, TTL reset to the role's `token_period` |
+
+- The transit seal renews its token only if the token may look itself up
+  and renew itself. The `autounseal` role sets `token_no_default_policy`,
+  so it could do neither; nothing is logged at `warn`.
+- The seal decides at start: a running node does not pick up a policy
+  change; after a restart it renews at start and then every two thirds of
+  the TTL.
+- On 2.2.1 a role's `token_period` does not show as the token's `period`,
+  and `-period` with a role needs root or `sudo` ("root or sudo privileges
+  required to create periodic token"). Renewal still applies the role's
+  period, so the token's own period does not matter.
+- The architecture doc said "Vault renews it while the node runs". It did
+  not.
+
+Fix: `autounseal.hcl` grants `auth/token/lookup-self` and
+`auth/token/renew-self` (not the whole default policy). `make
+seal-policies` writes vault-s's two policies with a quorum root;
+`seal-admin` may now read its own policy so the script can compare.
+`make seal-token-status` fails on a token older than ten minutes that its
+node never renewed. The rehearsal starts its scratch pair with the old
+policy and proves the whole path (76/76).
+
+### Afterwards: ceremony done, drill, upgrade to 2.2.2 (2026-12-04)
+
+The user ran it all on the lab: both key sets 2 of 3, `make
+ceremony-live-proof`, `make drill-break-glass` (root lived 6 seconds;
+`make drill-evidence` shows the generate-root calls, every request of the
+rebuilt root by the HMAC of its accessor, and its revoke), then `make
+upgrade VERSION=2.2.2-ent`: gate passed, backup, vault-2, vault-3, step
+down, vault-1, vault-s unsealed by two custodians, pin moved.
+
+After the upgrade: `make verify` 76/76 (it had checked a fixed "2.2.1+ent";
+it now reads the pin), `make plugin-register` (already in the catalog),
+`make probe` 55/56, `make proof` all PASS on reruns.
+
+Open: **proof races rotation.** About one proof in ten fails with a PAM
+authentication failure on a parent-managed account (`app-deploy` on either
+host, the probe's scratch child), and the same version passes seconds later.
+Seen on 2.2.1 too (three doctor runs today; the unexplained refusal of
+2026-11-05). Most likely the proof reads Vault's password while a rotation is
+under way (period 120s). Not fixed; it makes `make probe`, `make verify` and
+`make doctor` flaky.
+
+`make rotation-test` on 2.2.2: 22 of 23. ldap-acl 10/10 (svc-billing
+orphaned after 70s, re-registered and rotated 5s later), password-age 6/6,
+every credential proved at the end. host-down failed one step, "the held
+password still logs in (no lockout)": the check proves once, right after
+`scenario.sh host-down heal` starts the host, and Vault's next retry rotated
+the account 8s later. The same proof-versus-rotation race as above: no
+lockout, because "every host-rocky account proved" passed 9s later. The step
+passed on 2.2.1 in prompt 08.
+
+Afterwards, the flaky proof, measured: the failing logins were never near a
+rotation (host-ubuntu app-deploy v388 refused at 09:50:55 UTC, 103 s after
+its rotation, and the same password passed seconds later). In three hours
+752 logins were accepted, all with `password`; every refusal was
+`keyboard-interactive/pam`, yet 40 forced logins with either method all
+passed. A rare transient refusal by sshd/PAM, not a race with Vault. Fix:
+`ssh_login` retries once after two seconds with the same password. After it:
+`make proof` 9/9, `make probe` 56/56, `make verify` 76/76, `make doctor`
+clean.

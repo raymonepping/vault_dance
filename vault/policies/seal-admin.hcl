@@ -1,5 +1,6 @@
 # seal-admin (vault-s): issue, inspect and revoke the per-node seal tokens.
-# It cannot change the Transit key, policies or the seal itself.
+# It cannot change the Transit key, policies or the seal itself. With the
+# custodians (ceremony) it can rekey and rebuild root; alone it cannot.
 
 # Mint a seal token through the token role (orphan, periodic, autounseal only).
 path "auth/token/create/autounseal" {
@@ -32,6 +33,11 @@ path "sys/policies/acl/autounseal" {
   capabilities = ["read"]
 }
 
+# make seal-policies compares the live policy with the file.
+path "sys/policies/acl/seal-admin" {
+  capabilities = ["read"]
+}
+
 path "sys/mounts" {
   capabilities = ["read"]
 }
@@ -46,4 +52,15 @@ path "sys/license/status" {
 
 path "sys/storage/raft/snapshot" {
   capabilities = ["read"]
+}
+
+# Bootstrap ceremony. Vault 2.2 authenticates rekey and generate-root: they
+# need this token AND the custodians' key shares. The token alone can only
+# start or cancel an attempt.
+path "sys/rekey/*" {
+  capabilities = ["read", "update", "delete"]
+}
+
+path "sys/generate-root/*" {
+  capabilities = ["read", "update", "delete"]
 }

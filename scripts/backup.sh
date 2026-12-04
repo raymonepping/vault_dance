@@ -20,4 +20,9 @@ vault operator raft snapshot save "$dest/cluster.snap"
 unset VAULT_TOKEN
 tar -C "$VDNC_ROOT" -czf "$dest/secrets.tgz" .secrets
 echo "backup: $dest (vault-s.snap, cluster.snap, secrets.tgz)"
+if [ -d .secrets/ceremony ]; then
+  echo "backup: split key sets are PGP ciphertext; the custodians' private keys in it are passphrase-protected"
+else
+  echo "backup: secrets.tgz holds the plaintext unseal and recovery keys: it is the way back after a rekey, keep it safe"
+fi
 du -sh "$dest" | awk '{print "backup: " $1}'

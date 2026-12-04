@@ -2,6 +2,8 @@
 # scripts/agents-status.sh: the API's machine identity end to end: rotator
 # health, its credential, the API secret-id's expiry, agent health and token
 # TTL; then every node's seal token. Read-only. Exit 1 when a link is broken.
+# --approle: the API's chain only (doctor and verify check seal tokens on
+# their own, so a seal-token problem is not reported as an AppRole one).
 set -uo pipefail
 failed=0
 state() { podman inspect "$1" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' 2>/dev/null || echo "not created"; }
@@ -22,6 +24,7 @@ fi
 { [ "$rs" = healthy ] && [ "$login" = ok ]; } || failed=1
 printf '%-10s %-10s %-10s %-20s %-21s %-10s %s\n' "$role" "$rs" "$login" \
   "$(jq -r '.expiration_time // "-"' <<<"$meta" | cut -c1-19)" "$(jq -r '.last_rotation_utc // "-"' <<<"$meta")" "$as" "$ttl"
+[ "${1:-}" = --approle ] && exit "$failed"
 echo
 "$(dirname -- "$0")/seal-token-status.sh" || failed=1
 exit "$failed"

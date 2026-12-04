@@ -130,12 +130,8 @@ compose seal up -d vault-s
 vault_node vault-s
 vault_wait reachable
 initialize seal -key-shares=1 -key-threshold=1
-if vault_json | jq -e '.sealed' >/dev/null; then
-  key=$(vault_init_field seal '.unseal_keys_b64[0]')
-  vault operator unseal "$key" >/dev/null
-  unset key
-  log "seal: unsealed"
-fi
+# Plaintext key or custodians (ceremony mode): one code path for both.
+"$VDNC_ROOT/scripts/vault-unseal.sh"
 vault_wait active
 
 if has_root seal; then

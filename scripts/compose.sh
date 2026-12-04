@@ -6,7 +6,7 @@
 # vdnc-internal. config/defaults.conf is loaded first, .env second, so .env wins.
 set -eu
 
-STACKS="seal vault identity hosts app"
+STACKS="seal vault identity hosts app ceremony"
 
 if [ "$#" -lt 2 ]; then
   echo "Usage: $0 <stack> <compose arguments...>" >&2

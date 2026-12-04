@@ -34,6 +34,15 @@ native() { # <image>: pulled and the host's architecture, not emulated
   [ "$(podman image inspect "$1" --format '{{.Architecture}}' 2>/dev/null)" = "$(podman info --format '{{.Host.Arch}}')" ]
 }
 
+no_plaintext_key() { ! jq -e 'has("unseal_keys_b64") or has("unseal_keys_hex") or has("recovery_keys_b64") or has("recovery_keys_hex")' "$VDNC_STATE/$1-init.json"; }
+shares_present() {
+  local n
+  for n in $(jq -r '.custodians[].name' "$VDNC_CEREMONY_DIR/$1/manifest.json"); do
+    [ -s "$VDNC_CEREMONY_DIR/$1/$n.share.b64" ] || return 1
+  done
+}
+seal_counts_are() { vault_json | jq -e --argjson t "$1" --argjson n "$2" '.t == $t and .n == $n'; }
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -52,6 +61,11 @@ section_podman() {
 
 section_vault() {
   echo "vault"
+  # 2.2.2-ent in the image tag is 2.2.2+ent in sys/seal-status.
+  local want_version
+  want_version=$(vdnc_conf VAULT_ENT_IMAGE)
+  want_version=${want_version##*:}
+  want_version=${want_version%-ent}+ent
   check "listener certificate chains to the lab CA" openssl verify -CAfile vault-tls/ca-chain.pem vault-tls/vault.crt
   local node s
   for node in vault-s $VDNC_CLUSTER_NODES; do
@@ -59,7 +73,7 @@ section_vault() {
     vault_node "$node"
     s=$(vault_json 2>/dev/null || echo '{}')
     check "$node initialized and unsealed" jq -e '.initialized and (.sealed | not)' <<<"$s"
-    check "$node runs 2.2.1+ent" jq -e '.version == "2.2.1+ent"' <<<"$s"
+    check "$node runs $want_version (the pin in config/defaults.conf)" jq -e --arg v "$want_version" '.version == $v' <<<"$s"
   done
   vault_node vault-s
   check "vault-s is Shamir-sealed" jq -e '.type == "shamir"' <<<"$(vault_json 2>/dev/null || echo '{}')"
@@ -80,6 +94,22 @@ section_vault() {
   check "audit device enabled on the cluster" bash -c 'vault audit list -format=json | jq -e "has(\"file/\")"'
   unset VAULT_TOKEN
 
+  # shellcheck source=scripts/ceremony-lib.sh
+  source "$VDNC_ROOT/scripts/ceremony-lib.sh"
+  check "VDNC_CEREMONY ($(ceremony_switch)) agrees with the key sets (seal: $(ceremony_state seal), vault: $(ceremony_state vault))" ceremony_guard
+  local set m
+  for set in seal vault; do
+    [ "$(ceremony_state "$set")" = ceremony ] || continue
+    m="$VDNC_CEREMONY_DIR/$set/manifest.json"
+    check "$set keys: no plaintext key on disk" no_plaintext_key "$set"
+    check "$set keys: one ciphertext share per custodian in the manifest" shares_present "$set"
+    check "$set keys: pinned public keys unchanged" custodian_check_all
+    ceremony_node "$set"
+    check "$set keys: Vault reports $(jq -r '"\(.threshold) of \(.shares)"' "$m"), as the manifest says" \
+      seal_counts_are "$(jq .threshold "$m")" "$(jq .shares "$m")"
+  done
+  vault_cluster
+  vault_token operator
   check "no root token in the seal init file" jq -e 'has("root_token") | not' .secrets/vault/seal-init.json
   check "no root token in the cluster init file" jq -e 'has("root_token") | not' .secrets/vault/vault-init.json
   check "no regenerated root token lying around (make root-revoke)" bash -c '! compgen -G ".secrets/vault/root-*" >/dev/null'
@@ -141,7 +171,7 @@ section_app() {
   echo "app"
   local c web
   for c in vdnc-rotator vdnc-vault-agent vdnc-api vdnc-web; do check "$c healthy" healthy "$c"; done
-  check "the API's machine identity, end to end (make agents-status)" ./scripts/agents-status.sh
+  check "the API's machine identity, end to end (make agents-status)" ./scripts/agents-status.sh --approle
   check "API health: a node unsealed, the agent token present, Vault logs readable" bash -c "curl -sf http://127.0.0.1:$(vdnc_conf VDNC_PORT_API)/api/health | jq -e '.ok and ([.vaultLogs[] | select(.file)] | length == 3)'"
   web="127.0.0.1:$(vdnc_conf VDNC_PORT_WEB)"
   check "console serves TLS 1.3 with a certificate from the lab CA" bash -c "openssl s_client -connect $web -tls1_3 -servername localhost -CAfile vault-tls/ca-chain.pem -verify_return_error </dev/null 2>/dev/null | grep -q 'Verify return code: 0'"

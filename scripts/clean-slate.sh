@@ -24,7 +24,8 @@ podman volume ls -q --filter name=^vdnc- | xargs -r podman volume rm -f >/dev/nu
 podman network exists vdnc-internal && podman network rm vdnc-internal >/dev/null
 legacy=".secrets/legacy/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$legacy"
-for p in .secrets/vault/seal-init.json .secrets/vault/vault-init.json .secrets/vault/seal .secrets/vault/tokens \
+# .secrets/custodians stays: the custodians' keys outlive any one cluster.
+for p in .secrets/vault/seal-init.json .secrets/vault/vault-init.json .secrets/vault/seal .secrets/vault/tokens .secrets/ceremony \
   .secrets/vault/identity .secrets/vault/rotator .secrets/terraform .secrets/hosts; do
   [ -e "$p" ] && mv "$p" "$legacy/"
 done

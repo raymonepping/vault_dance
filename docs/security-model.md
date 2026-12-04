@@ -5,15 +5,18 @@
 No root token survives bootstrap. `make vault-bootstrap` uses each init root
 token once, creates the scoped tokens below, revokes both roots and removes
 `root_token` from the init files. `make root-regen CLUSTER=seal|vault`
-generates one from the saved unseal or recovery key (OTP flow) only when you
-run it; `make root-revoke` revokes it again, and `make doctor` reports one
-that is lying around.
+generates one from the saved unseal or recovery key (OTP flow), or in
+ceremony mode from two custodians' shares, only when you run it; `make
+root-revoke` revokes it again, and `make doctor` reports one that is lying
+around. Vault 2.2 also wants a token for generate-root and rekey: `seal-admin`
+and `operator` carry those paths, and without the key shares they can only
+start or cancel an attempt.
 
 | Token | Where | May | May not |
 | --- | --- | --- | --- |
-| `seal-admin` | vault-s | issue seal tokens through the `autounseal` role, look them up, revoke by accessor, read status | change the Transit key, policies or the seal |
+| `seal-admin` | vault-s | issue seal tokens through the `autounseal` role, look them up, revoke by accessor, read status; with the custodians' shares, rekey and generate root | change the Transit key, policies or the seal |
 | `terraform` | cluster | everything Terraform manages: auth methods, policies, groups, mounts and their configuration, password and rotation policies | unseal, step down, generate root, change audit, read snapshots |
-| `operator` | cluster | register the plugin, onboard, prove, run scenarios, step down, read status and snapshots, deliver AppRole credentials | write ACL policies, auth methods or mounts (except `probe-*` scratch mounts) |
+| `operator` | cluster | register the plugin, onboard, prove, run scenarios, step down, read status and snapshots, deliver AppRole credentials; with the recovery key shares, rekey them and generate root | write ACL policies, auth methods or mounts (except `probe-*` scratch mounts) |
 | seal token per node | vault-s | `transit/encrypt` and `transit/decrypt` on `autounseal` | anything else |
 
 All are orphan and periodic (768h for the scoped ones, 720h for seal tokens),
@@ -77,8 +80,11 @@ nothing. The `ldap-acl` scenario removes exactly the rotator's write clause.
 
 ## Lab limits (say them out loud)
 
-- Unseal and recovery keys sit in `.secrets/` (0600). Production uses
-  PGP-encrypted shares or an HSM.
+- As built, the unseal and recovery keys sit in `.secrets/` (0600), 1 of 1.
+  Ceremony mode (`docs/bootstrap-ceremony.md`) splits both 2 of 3 across
+  PGP custodians; for now one person holds the three stand-in keys, so it
+  shows the mechanism, not the separation. Production anchors vault-s in an
+  HSM or cloud KMS.
 - The host containers run with `sudo` and setuid binaries, so without
   `no-new-privileges`; `cap_drop: ALL` plus ten capabilities.
 - Keycloak runs in dev mode over HTTP on loopback; the lab-only `dance-cli`

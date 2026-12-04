@@ -29,6 +29,8 @@ endef
 	scenario-password-age scenario-password-age-heal rotation-test \
 	lint test-unit api-test e2e-install test-ui test-ui-headed test-ui-report screenshots \
 	up down bootstrap verify doctor backup clean-slate \
+	custodian-keygen custodian-intake ceremony-status ceremony-selftest ceremony-rekey ceremony-cancel ceremony-live-proof seal-admin-grant seal-policies \
+	ceremony-rehearsal drill-break-glass drill-evidence update upgrade \
 	$(addsuffix -logs,$(STACKS))
 
 help: ## Show available commands
@@ -138,6 +140,46 @@ root-regen: ## (changes state) Generate a root token from the saved key, only wh
 
 root-revoke: ## (changes state) Revoke and delete a regenerated root token: make root-revoke CLUSTER=seal|vault
 	$(call run,root-regen.sh --revoke $(or $(CLUSTER),vault))
+
+# ── Bootstrap ceremony (docs/bootstrap-ceremony.md) ───────────────────────────
+# BY=name,name passes custodians to unseal, root-regen and the ceremony
+# targets; without it they are asked in the terminal.
+
+custodian-keygen: ## (changes state) RSA 4096 for one custodian, passphrase by pinentry, then intake: make custodian-keygen NAME=raymon
+	$(call run,custodian.sh keygen $(NAME))
+
+custodian-intake: ## (changes state) Pin a custodian's public key after proof of possession: make custodian-intake NAME= [FILE=]
+	$(call run,custodian.sh intake $(NAME) $(FILE))
+
+ceremony-status: ## Key sets (plaintext or split), custodians and pins, what Vault reports; never a share
+	$(call run,ceremony.sh status)
+
+ceremony-selftest: ## A custodian decrypts their own share and learns if it is valid: make ceremony-selftest SET=seal|vault NAME=
+	$(call run,ceremony.sh selftest $(SET) $(NAME))
+
+ceremony-rekey: ## (changes state) Split a key set 2 of 3 with PGP and -verify; cancels on any failure: make ceremony-rekey SET=vault|seal
+	$(call run,ceremony.sh rekey $(SET))
+
+ceremony-cancel: ## (changes state) Cancel a rekey in progress; the current keys stay valid: make ceremony-cancel SET=
+	$(call run,ceremony.sh cancel $(SET))
+
+seal-admin-grant: ## (changes state) Once, on an older vault-s: open generate-root for minutes, give seal-admin the ceremony paths, close
+	$(call run,seal-admin-grant.sh)
+
+seal-policies: ## (changes state) Write vault/policies/{autounseal,seal-admin}.hcl to vault-s with a quorum root (custodians), revoke it
+	$(call run,seal-policies.sh)
+
+ceremony-live-proof: ## (changes state) Rebuild root on vault-s, seal it, unseal it, revoke root; two custodians twice
+	$(call run,ceremony.sh live-proof)
+
+ceremony-rehearsal: ## (changes state) The whole ceremony and its failure drills on throwaway nodes (vdnc-ceremony_*), then removes them
+	$(call run,ceremony-rehearsal.sh)
+
+drill-break-glass: ## (changes state) Murder on the Dance Floor: two custodians rebuild root, one audited act, revoke
+	$(call run,drill.sh break-glass)
+
+drill-evidence: ## What the cluster's audit log shows of the last drill (read-only)
+	$(call run,drill.sh evidence)
 
 # ── Terraform ─────────────────────────────────────────────────────────────────
 
@@ -317,7 +359,8 @@ verify: ## End-to-end checks: podman, vault, identity, hosts, rotation, app, con
 lint: ## Static checks, as in CI: shellcheck, terraform fmt and validate, ansible syntax
 	$(call run,lint.sh)
 
-test-unit: ## API and console unit tests (node --test; no stack needed)
+test-unit: ## API, console and ceremony-helper unit tests (no stack needed)
+	@bash tests/ceremony-lib.test.sh
 	@cd api && npm test
 	@cd web && npm test
 
@@ -343,6 +386,12 @@ screenshots: ## Playwright: refresh docs/screenshots (desktop + phone)
 	@$(E2E) --grep @shots
 
 # ── Maintenance ───────────────────────────────────────────────────────────────
+
+update: ## Is there a newer Vault Enterprise build than the pinned one? (read-only)
+	$(call run,vault-update.sh)
+
+upgrade: ## (changes state) Rolling upgrade: backup, followers, leader, vault-s last, then re-pin: make upgrade VERSION=2.2.2-ent
+	$(call run,vault-upgrade.sh $(VERSION))
 
 doctor: ## Explain what is wrong and which command fixes it (read-only)
 	$(call run,doctor.sh)

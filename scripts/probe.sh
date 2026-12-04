@@ -198,7 +198,7 @@ unset VAULT_TOKEN
 
 {
   cat <<EOF
-# What Vault 2.2.1 answered
+# What Vault $(vault_json | jq -r .version) answered
 
 Written by \`make probe\` on $(date -u +%Y-%m-%d) against the live cluster
 (vault-plugin-secrets-os v$version). Scratch mounts, scratch accounts and

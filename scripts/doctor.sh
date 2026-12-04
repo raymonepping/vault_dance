@@ -6,6 +6,8 @@ set -uo pipefail
 source "$(dirname -- "$0")/common.sh"
 # shellcheck source=scripts/creds.sh
 source "$VDNC_ROOT/scripts/creds.sh"
+# shellcheck source=scripts/ceremony-lib.sh
+source "$VDNC_ROOT/scripts/ceremony-lib.sh"
 set +e
 cd "$VDNC_ROOT"
 
@@ -42,8 +44,17 @@ if ! running vdnc-vault-s; then
   fix "vault-s is not running: nothing can unseal or restart" "make vault-up"
 else
   vault_node vault-s
-  if vault_json 2>/dev/null | jq -e '.sealed' >/dev/null; then fix "vault-s is sealed: cluster nodes cannot restart" "make unseal"; else fine "vault-s unsealed"; fi
+  if vault_json 2>/dev/null | jq -e '.sealed' >/dev/null; then
+    if [ "$(ceremony_state seal)" = ceremony ]; then
+      fix "vault-s is sealed: cluster nodes cannot restart. Its key is split: $(jq -r '.threshold' "$VDNC_CEREMONY_DIR/seal/manifest.json") of $(jq -r '[.custodians[].name] | join(", ")' "$VDNC_CEREMONY_DIR/seal/manifest.json") must be present" "make unseal (in a terminal, with the custodians)"
+    else fix "vault-s is sealed: cluster nodes cannot restart" "make unseal"; fi
+  else fine "vault-s unsealed"; fi
 fi
+ceremony_guard >/dev/null 2>&1 && fine "ceremony mode $(ceremony_switch): seal $(ceremony_state seal), vault $(ceremony_state vault)" ||
+  fix "VDNC_CEREMONY disagrees with the key sets (seal $(ceremony_state seal), vault $(ceremony_state vault))" "make ceremony-status; set VDNC_CEREMONY=on in .env when a set is split"
+for set in seal vault; do
+  [ -d "$VDNC_CEREMONY_DIR/$set.pending" ] && fix "an unfinished $set rekey left pending shares" "make ceremony-status, then make ceremony-cancel SET=$set"
+done
 up=0
 for n in $VDNC_CLUSTER_NODES; do
   if ! running "vdnc-$n"; then
@@ -56,7 +67,7 @@ done
 [ "$up" = 3 ] && fine "three cluster nodes unsealed"
 if running vdnc-vault-s; then
   "$VDNC_ROOT/scripts/seal-token-status.sh" >/dev/null 2>&1 && fine "every node's seal token accepted, more than a day left" ||
-    fix "a seal token is rejected or about to expire" "make seal-token-status, then make seal-token-rotate NODE=vault-N"
+    fix "a seal token is rejected, about to expire or never renewed by its node" "make seal-token-status (it names the fix)"
 fi
 for t in seal-admin terraform operator; do
   [ -s ".secrets/vault/tokens/$t" ] || fix "scoped token $t is missing" "make vault-bootstrap"
@@ -112,7 +123,7 @@ fi
 echo "app"
 for c in vdnc-rotator vdnc-vault-agent vdnc-api vdnc-web; do running "$c" || fix "$c is not running" "make app-up"; done
 if running vdnc-api; then
-  "$VDNC_ROOT/scripts/agents-status.sh" >/dev/null 2>&1 && fine "the API's identity chain works" || fix "the API's AppRole chain is broken" "make agents-status, then make rotator-bootstrap"
+  "$VDNC_ROOT/scripts/agents-status.sh" --approle >/dev/null 2>&1 && fine "the API's identity chain works" || fix "the API's AppRole chain is broken" "make agents-status, then make rotator-bootstrap"
 fi
 
 echo

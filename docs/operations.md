@@ -141,10 +141,32 @@ Targets marked "(changes state)" change something; the rest only read.
 | `make test-ui-report` | Open the last Playwright HTML report |
 | `make screenshots` | Playwright: refresh docs/screenshots (desktop + phone) |
 
+### Bootstrap ceremony (docs/bootstrap-ceremony.md)
+
+`BY=name,name` passes custodians to `unseal`, `root-regen` and these targets;
+without it they are asked in the terminal.
+
+| Target | What |
+| --- | --- |
+| `make custodian-keygen NAME=` | (changes state) RSA 4096 for one custodian, passphrase by pinentry, then intake |
+| `make custodian-intake NAME= [FILE=]` | (changes state) Pin a custodian's public key after proof of possession |
+| `make ceremony-status` | Key sets (plaintext or split), custodians and pins, what Vault reports; never a share |
+| `make ceremony-selftest SET= NAME=` | A custodian decrypts their own share and learns if it is valid |
+| `make ceremony-rekey SET=vault\|seal` | (changes state) Split a key set 2 of 3 with PGP and `-verify`; cancels on any failure |
+| `make ceremony-cancel SET=` | (changes state) Cancel a rekey in progress; the current keys stay valid |
+| `make seal-admin-grant` | (changes state) Once, on a vault-s from before 0.2.0: open generate-root for minutes, give `seal-admin` the ceremony paths, close |
+| `make seal-policies` | (changes state) Write `vault/policies/{autounseal,seal-admin}.hcl` to vault-s with a quorum root, revoke it |
+| `make ceremony-live-proof` | (changes state) Rebuild root on vault-s, seal it, unseal it, revoke root |
+| `make ceremony-rehearsal` | (changes state) The whole ceremony and its failure drills on throwaway nodes, then removes them |
+| `make drill-break-glass` | (changes state) Murder on the Dance Floor: two custodians rebuild root, one audited act, revoke |
+| `make drill-evidence` | What the cluster's audit log shows of the last drill (read-only) |
+
 ### Maintenance
 
 | Target | What |
 | --- | --- |
+| `make update` | Is there a newer Vault Enterprise build than the pinned one? (read-only) |
+| `make upgrade VERSION=` | (changes state) Rolling upgrade: plugin gate on scratch nodes, backup, followers, leader, vault-s last, re-pin |
 | `make doctor` | Explain what is wrong and which command fixes it (read-only) |
 | `make backup` | (changes state) Raft snapshots of vault-s and the cluster, and .secrets, into backups/<timestamp>/ |
 | `make clean-slate` | (changes state) DESTRUCTIVE: remove vdnc- containers and volumes, move credentials aside (type DELETE) |
@@ -157,6 +179,7 @@ app).
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | Tokens look expired, rotations happen at odd times, JWT logins fail | the Podman VM clock fell behind after the Mac slept | `make clock-sync` |
+| `make seal-token-status` says NEVER RENEWED | the node cannot renew its own seal token (`autounseal` policy without `renew-self`) | `make seal-policies`, then `make seal-token-rotate NODE=vault-N` for each node, one at a time |
 | A cluster node restart-loops | vault-s is sealed or stopped, or its seal token was revoked (403 in the log) | `make unseal`; `make seal-token-status`; `make seal-token-rotate NODE=vault-N` |
 | Every node standby for a few seconds after `make up` | the election is still running | `make up` waits for a leader; `make vault-status` |
 | `sys/rotation/orphans` says "rotation manager is not initialized" | the call reached a performance standby | ask the active node (`make vault-login` points at vault-1; use `make vault-status` to find the leader) |
@@ -165,8 +188,14 @@ app).
 | A credential shows "recovered" | it rotates on time again, but Vault 2.2.1 keeps the orphan record | nothing to do; the record stays |
 | A host lost its accounts or presents another host key | the container was recreated | `make up` (re-pins the key, re-applies `vault-rotation`, Ansible, re-onboards that host) |
 | `make tf-plan-all` shows changes | a policy file or configuration was edited | `make tf-all` |
-| A scoped token is rejected | unused for more than 32 days | `make root-regen CLUSTER=vault`, `make vault-bootstrap`, `make root-revoke CLUSTER=vault` |
+| A scoped token is rejected | unused for more than 32 days | `make root-regen CLUSTER=vault` (two custodians in ceremony mode), `make vault-bootstrap`, `make root-revoke CLUSTER=vault` |
 | `make ssh` (or plain ssh) says "Too many authentication failures" | your SSH client offered its keys first; the hosts allow 3 attempts | `make ssh` turns keys off; for plain ssh add `-o PubkeyAuthentication=no` |
+| `make unseal` says vault-s needs custodians (exit 3) | ceremony mode: vault-s's key is split | run `make unseal` in a terminal with two custodians, or `BY=name,name` |
+| A script says the keys are split but `VDNC_CEREMONY` is off | `.env` lost `VDNC_CEREMONY=on` | set it again; never use `off` to get around the custodians |
+| `make ceremony-rekey` stopped and said CANCELLED | a check failed before Vault applied the new shares | nothing changed: the old key stays valid; `make ceremony-status`, fix the cause, run it again |
+| `make ceremony-status` says a token may not call `sys/rekey` | Vault 2.2 authenticates rekey and generate-root; the running vault-s predates the new `seal-admin` policy | `make seal-admin-grant` (before the vault-s rekey) |
+| `make custodian-keygen` fails with "Device not configured" or "Screen or window too small" | pinentry has no usable terminal | run it in a real terminal window (not a pipe), large enough for the dialog |
+| `make upgrade` stops at the gate | the OS plugin does not mount on the candidate | stay on the pinned version; nothing in the lab changed |
 | The console is not trusted by the browser | the lab CA is not in the keychain | `make trust-root` |
 | "operation not permitted" during a build | macOS TCC on `~/Documents` | the build scripts stage to `$TMPDIR`; if it persists after a Podman upgrade, restart the Podman machine (ask first: it affects every lab) |
 
