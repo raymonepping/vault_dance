@@ -109,6 +109,7 @@ async function cluster() {
   const sealStatus = await vault("GET", "sys/seal-status", {
     auth: false,
     addr: VAULT_SEAL_ADDR,
+    timeoutMs: 4_000,
   }).catch(() => null);
   return {
     seal: { addr: VAULT_SEAL_ADDR, ...seal, type: sealStatus?.type || null },

@@ -80,7 +80,11 @@ back_to_shamir() { # before the migrate call only: vault-s unchanged, sealed
   # A vault-s waiting for migration is sealed. Unsealed means Vault finished
   # the migration although the script saw a failure: keep it on the HSM.
   if seal_unsealed; then
-    echo "hsm: vault-s finished the migration and runs unsealed on the HSM; nothing is reverted. Back up the token store now (make backup) and check make hsm-status." >&2
+    if [ "$(seal_reported)" = pkcs11 ]; then
+      echo "hsm: vault-s finished the migration and runs unsealed on the HSM; nothing is reverted. Back up the token store now (make backup) and check make hsm-status." >&2
+    else
+      echo "hsm: vault-s still runs its Shamir config, unchanged and unsealed; nothing to revert. Fix the cause above and run make hsm-migrate again." >&2
+    fi
     return 0
   fi
   echo "hsm: putting vault-s back on its Shamir config (unchanged storage)" >&2
