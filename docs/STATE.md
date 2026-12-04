@@ -618,7 +618,7 @@ rungs, copy proof passed), `make hsm-status` exit 0, then `make down && make
 up` with no custodian: vault-s came up unsealed. `make verify` 78/78 (after
 the healthcheck fix below), `make doctor` clean, `make probe` 56/56, `make
 proof` passes, `make update`, `GATE_ONLY=1 make upgrade VERSION=2.2.2-ent`
-(plugin gate and HSM gate, 163 s, nothing left behind), `make rotation-test` 24/24 on SoftHSM (the first clean run since 2.2.1).
+(plugin gate and HSM gate, 163 s, nothing left behind), `make rotation-test` 24/24 on SoftHSM (the first clean run since 2.2.1). A second `make down && make up` by the user, no custodian: `make verify` 78/78 (vault-s healthy), `make doctor` nothing wrong.
 
 Bugs found on the way:
 

@@ -155,7 +155,7 @@ make update              # a newer Vault Enterprise build? (read-only; make upgr
 | `docs/capabilities.md` | What the running Vault answered (`make probe`) |
 | `docs/bootstrap-hsm.md` | vault-s on SoftHSM: switch, ladder, measured facts |
 | `docs/STATE.md` | Build log and what was learned |
-| `docs/index.md` | The three Medium articles about this lab |
+| `docs/index.md` | The four Medium articles about this lab |
 | `DESIGN.md` | The console's design rules (Vault daylight glass) |
 | `config/defaults.conf` | Image pins, ports; override in `.env` |
 | `config/credentials.json` | The ten credentials |

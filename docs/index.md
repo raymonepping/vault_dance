@@ -1,6 +1,6 @@
 # Articles
 
-Three articles on Medium follow this lab from password rotation to a rolling upgrade. Read them in order: each part builds on the lab state the one before it left.
+Four articles on Medium follow this lab from password rotation to a seal Vault that opens itself. Read them in order: each part builds on the lab state the one before it left.
 
 ## Part I: HashiCorp Vault Now Rotates Linux and LDAP Passwords
 
@@ -25,3 +25,11 @@ In the lab: `make ceremony-status`, `make ceremony-rehearsal`, [bootstrap-ceremo
 A rolling upgrade from 2.2.1 to 2.2.2: `make update` finds the release, a plugin gate proves the OS secrets engine on a scratch pair, followers go first, the leader last, `vault-s` after the cluster with two custodians at the restart. Before it, the transit seal tokens turned out never to have been renewed. After it, a flaky SSH check traced back to the `keyboard-interactive` login method.
 
 In the lab: `make update`, `GATE_ONLY=1 make upgrade VERSION=`, `make seal-token-status`, [operations.md](operations.md).
+
+## Part IV: My HashiCorp Vault Seal Opens Itself
+
+[Read part IV on Medium](https://medium.com/@raymonepping/de95768d8b38?source=friends_link&sk=ee950a22d1f5dca466df6eeef5c43d23)
+
+Root still takes two people. vault-s moves from Shamir keys to SoftHSM over PKCS#11 on Vault Enterprise's `.hsm` build, native arm64. The migration turns the custodians' unseal shares into recovery keys, 2 of 3: restarts need nobody, root and rekeys still need two custodians. The token store is backed up encrypted to the custodians, and the migration proves that backup opens a throwaway copy of vault-s before it reports success.
+
+In the lab: `make hsm-rehearsal`, `make hsm-migrate`, `make hsm-status`, `make hsm-copy-proof`, [bootstrap-hsm.md](bootstrap-hsm.md).
