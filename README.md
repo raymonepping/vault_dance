@@ -93,7 +93,7 @@ refused by Vault before SSH starts). The password never appears on screen:
 
 ```bash
 export VAULT_ADDR=https://127.0.0.1:18901 VAULT_CACERT=$PWD/vault-tls/ca-chain.pem
-make identity-copy-password U=ada && vault login -method=ldap username=ada
+make identity-copy-password U=ada && vault login -no-print -method=ldap username=ada
 make ssh HOST=rocky                          # ops-breakglass on host-rocky
 make ssh HOST=ubuntu ACCOUNT=app-deploy      # or mgmt-vault
 make ssh HOST=rocky CMD="id; hostname"       # one command instead of a shell

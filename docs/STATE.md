@@ -570,3 +570,15 @@ passed. A rare transient refusal by sshd/PAM, not a race with Vault. Fix:
 `ssh_login` retries once after two seconds with the same password. After it:
 `make proof` 9/9, `make probe` 56/56, `make verify` 76/76, `make doctor`
 clean.
+
+Then the user's `make ssh HOST=rocky` was refused the same way
+(keyboard-interactive, version 396 48 s old, my proof with the same
+password passed 18 s later). 24 hours of sshd logs: password accepted 1445
+(rocky) and 1483 (ubuntu) times; keyboard-interactive accepted 0 and 1 times,
+refused 5 and 5 times. Cause of the client's switch not found; the fix does
+not need it: `ssh_login` and `make ssh` use `PreferredAuthentications=password`
+only, and `make ssh` retries once when sshpass reports the password refused
+(exit 5, so a session that ran is never repeated). `make proof` 9/9 three
+times, `make probe` 56/56, `make verify` 76/76, lint clean; no
+keyboard-interactive login since. The documented `vault login` now uses
+`-no-print`.

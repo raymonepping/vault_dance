@@ -47,7 +47,7 @@ vault_cluster
 if ! who=$(vault token lookup -format=json 2>/dev/null | jq -r '.data.display_name'); then
   echo "ssh: you are not signed in to Vault at $VAULT_ADDR. First:" >&2
   echo "  export VAULT_ADDR=$VAULT_ADDR VAULT_CACERT=$VAULT_CACERT" >&2
-  echo "  make identity-copy-password U=<you> && vault login -method=ldap username=<you>" >&2
+  echo "  make identity-copy-password U=<you> && vault login -no-print -method=ldap username=<you>" >&2
   exit 1
 fi
 path="os/hosts/$host/accounts/$account/creds"
@@ -59,7 +59,22 @@ if ! err=$(vault read -field=version "$path" 2>&1 >/dev/null); then
 fi
 echo "ssh: $who reads the current password of $account@$host from Vault and logs in (port $port)" >&2
 
-exec sshpass -d 3 ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive \
-  -o NumberOfPasswordPrompts=1 -o UserKnownHostsFile="$VDNC_ROOT/.secrets/hosts/known_hosts" \
-  -o StrictHostKeyChecking=yes -p "$port" "$account@127.0.0.1" "$@" \
-  3< <(vault read -field=password "$path")
+# Password method only: in 24 hours of lab logs, keyboard-interactive was
+# refused 10 times out of 11 while password was accepted about 2900 times
+# (measured 2026-12-04). One retry, only when sshpass reports the password
+# refused (exit 5): a session that ran and failed is never run twice.
+login() {
+  sshpass -d 3 ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password \
+    -o NumberOfPasswordPrompts=1 -o UserKnownHostsFile="$VDNC_ROOT/.secrets/hosts/known_hosts" \
+    -o StrictHostKeyChecking=yes -p "$port" "$account@127.0.0.1" "$@" \
+    3< <(vault read -field=password "$path")
+}
+rc=0
+login "$@" || rc=$?
+if [ "$rc" = 5 ]; then
+  echo "ssh: the host refused the password once; trying again in 2 seconds" >&2
+  sleep 2
+  rc=0
+  login "$@" || rc=$?
+fi
+exit "$rc"
