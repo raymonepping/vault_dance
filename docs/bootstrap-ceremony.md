@@ -21,9 +21,12 @@ Threats and leak paths: `docs/bootstrap-threat-model.md`.
 
 | Share | Custodian | Holds |
 | --- | --- | --- |
-| 1 | raymon (operator) | one share of each set |
-| 2 | cojan | one share of each set |
-| 3 | barend | one share of each set |
+| 1 | the operator | one share of each set |
+| 2 | a second custodian | one share of each set |
+| 3 | a third custodian | one share of each set |
+
+Names below are examples; the real ones live only in
+`.secrets/custodians/fingerprints`.
 
 - Threshold 2 of 3 for both sets (`VDNC_CEREMONY_THRESHOLD`). Any two act;
   one alone cannot; one lost key is survivable.
@@ -96,9 +99,9 @@ from that moment it no longer opens anything.
 make ceremony-rehearsal
 
 # 1. Custodians (in a terminal; save each passphrase first)
-make custodian-keygen NAME=raymon
-make custodian-keygen NAME=cojan
-make custodian-keygen NAME=barend
+make custodian-keygen NAME=alice
+make custodian-keygen NAME=bob
+make custodian-keygen NAME=carol
 echo VDNC_CEREMONY=on >> .env       # or edit .env
 make ceremony-status
 
@@ -116,7 +119,7 @@ make ceremony-status && make verify && make doctor && make proof
 ```
 
 `BY=name,name` passes the custodians without questions, for example
-`make unseal BY=cojan,barend`. Without a terminal and without `BY`,
+`make unseal BY=bob,carol`. Without a terminal and without `BY`,
 `make unseal` stops with exit 3 and says why: it never hangs.
 
 ## Daily life in ceremony mode

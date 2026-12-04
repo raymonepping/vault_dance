@@ -42,8 +42,8 @@ is yes "$(ok share_valid "$(head -c 32 /dev/zero | base64)")" "base64 32 bytes"
 is no "$(ok share_valid "$(printf '%064d' 0 | tr 0 a)x")" "not hex, not base64"
 is no "$(ok share_valid 'abc", "x":"')" "JSON injection"
 is no "$(ok share_valid "$(head -c 16 /dev/zero | base64)")" "too short"
-is yes "$(ok custodian_valid_name cojan)" "plain name"
-is no "$(ok custodian_valid_name 'Cojan; rm')" "bad name"
+is yes "$(ok custodian_valid_name carol)" "plain name"
+is no "$(ok custodian_valid_name 'Carol; rm')" "bad name"
 
 echo "ceremony-lib: $pass passed, $fail failed"
 [ "$fail" = 0 ]
