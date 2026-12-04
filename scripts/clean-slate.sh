@@ -36,3 +36,5 @@ for p in .secrets/vault/seal-init.json .secrets/vault/vault-init.json .secrets/v
 done
 echo "clean-slate: containers, volumes and network removed; credentials moved to $legacy"
 echo "clean-slate: start again with make bootstrap"
+[ "$(vdnc_conf VDNC_SEAL_S)" != softhsm ] ||
+  echo "clean-slate: VDNC_SEAL_S is softhsm: set it to shamir for make bootstrap, then migrate again (docs/bootstrap-hsm.md)"

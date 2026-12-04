@@ -23,7 +23,7 @@ function Cluster() {
       <div className="nodes">
         <div className="node">
           <span className="node__name">vault-s</span>
-          <span className="dim">Transit seal, Shamir</span>
+          <span className="dim">Transit seal, {d.seal.type || 'seal type unknown'}</span>
           {d.seal.reachable && !d.seal.sealed ? <StatePill state="ok">unsealed</StatePill> : <StatePill state="denied">{d.seal.reachable ? 'sealed' : 'unreachable'}</StatePill>}
         </div>
         {d.nodes.map((n) => (

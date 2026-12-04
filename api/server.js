@@ -105,8 +105,13 @@ async function cluster() {
     error: e.message,
   }));
   const lic = license?.data?.autoloaded || null;
+  // vault-s's own word for its seal (shamir, pkcs11): no token needed.
+  const sealStatus = await vault("GET", "sys/seal-status", {
+    auth: false,
+    addr: VAULT_SEAL_ADDR,
+  }).catch(() => null);
   return {
-    seal: { addr: VAULT_SEAL_ADDR, ...seal },
+    seal: { addr: VAULT_SEAL_ADDR, ...seal, type: sealStatus?.type || null },
     nodes: VAULT_NODES.map((addr, i) => ({
       addr,
       name: addr.replace(/^https:\/\/([^:]+):.*/, "$1"),
@@ -207,18 +212,6 @@ const checkout = async (c) => {
   };
 };
 
-const PLATFORM = new Set([
-  "GET /api/health",
-  "GET /api/cluster",
-  "GET /api/credentials",
-  "GET /api/credential",
-  "POST /api/credential/proof",
-  "GET /api/policies",
-  "GET /api/orphans",
-  "GET /api/timeline",
-  "GET /api/me",
-]);
-
 const routes = {
   "GET /api/health": health,
   "GET /api/cluster": cluster,
@@ -300,9 +293,7 @@ export const server = http.createServer(async (req, res) => {
         error: known ? "method not allowed" : "not found",
       });
     }
-    const out = PLATFORM.has(key)
-      ? await handler(req, url)
-      : await handler(req, url);
+    const out = await handler(req, url);
     return send(res, url.pathname === "/api/health" && !out.ok ? 503 : 200, {
       ok: true,
       ...out,

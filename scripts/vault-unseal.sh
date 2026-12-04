@@ -19,7 +19,13 @@ INIT_FILE="$VDNC_STATE/seal-init.json"
   exit 1
 }
 ceremony_guard
-vault_wait reachable 30
+# On SoftHSM a wrong PIN, a missing token store or the plain image make
+# vault-s exit at start (measured), so "not answering" is the HSM's symptom.
+vault_wait reachable 30 || {
+  [ "$(seal_mode)" != softhsm ] ||
+    echo "unseal: vault-s does not answer. On SoftHSM that is an HSM fault at start: podman logs $(vault_container "$VDNC_SEAL_NODE") (look for 'error parsing Seal configuration'), make hsm-status." >&2
+  exit 1
+}
 state=$(vault_json) || {
   echo "unseal: vault-s unreachable at $VAULT_ADDR" >&2
   exit 1
@@ -38,7 +44,7 @@ fi
 if [ "$(seal_mode)" = softhsm ]; then
   echo "unseal: vault-s auto-unseals through SoftHSM; waiting"
   vault_wait unsealed 30 >/dev/null 2>&1 || {
-    echo "unseal: vault-s is still sealed: an HSM fault, not a key question. Check its log (podman logs $(vault_container "$VDNC_SEAL_NODE")), the PIN file and the token store (make hsm-status)." >&2
+    echo "unseal: vault-s answers but stays sealed. An auto-unseal Vault opens only when it starts, so a manual seal needs a restart (make vault-up). Custodians cannot help: their shares are recovery keys. If a restart does not open it: podman logs $(vault_container "$VDNC_SEAL_NODE"), make hsm-status." >&2
     exit 1
   }
   echo "unseal: vault-s is unsealed"

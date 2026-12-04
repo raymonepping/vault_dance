@@ -77,6 +77,12 @@ recreate_seal() { # [NAME=value...]: recreate the seal node in HSM mode
   )
 }
 back_to_shamir() { # before the migrate call only: vault-s unchanged, sealed
+  # A vault-s waiting for migration is sealed. Unsealed means Vault finished
+  # the migration although the script saw a failure: keep it on the HSM.
+  if seal_unsealed; then
+    echo "hsm: vault-s finished the migration and runs unsealed on the HSM; nothing is reverted. Back up the token store now (make backup) and check make hsm-status." >&2
+    return 0
+  fi
   echo "hsm: putting vault-s back on its Shamir config (unchanged storage)" >&2
   VDNC_SEAL_S=shamir "$VDNC_ROOT/scripts/compose.sh" "$(hsm_stack)" up -d --force-recreate --no-deps "$(hsm_service)" >/dev/null 2>&1 || true
   echo "hsm: vault-s is sealed: make unseal (custodians) brings it back" >&2
@@ -102,7 +108,13 @@ migrate() {
   else
     need=1
   fi
-  [ "$(hsm_objects)" = 0 ] || die "the token store $(hsm_volume) is missing or already holds keys ($(hsm_objects)); make hsm-init, or look before you clear it"
+  # Keys left by a stopped attempt are unused (vault-s still runs Shamir, checked
+  # above); Vault reuses a key with the configured label instead of making one.
+  case "$(hsm_objects)" in
+  none) die "no token store $(hsm_volume): make hsm-init first" ;;
+  0) ;;
+  *) echo "   the token store holds $(hsm_objects) key object(s) from an earlier attempt; vault-s still runs Shamir, so nothing uses them yet: Vault reuses them" ;;
+  esac
   t_before=$(seal_json | jq -r .t)
   n_before=$(seal_json | jq -r .n)
   echo "== migrate vault-s from Shamir ($t_before of $n_before) to pkcs11; fallback: ${backup}"

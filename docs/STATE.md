@@ -652,3 +652,27 @@ Learned (Vault 2.2.2+ent.hsm, SoftHSM 2.6.1):
 - **A manually sealed auto-unseal Vault stays sealed** until a restart.
 - **The way back works**: `disabled = "true"` on the pkcs11 stanza plus two
   recovery shares with `-migrate` gives Shamir 2 of 3 again.
+
+## Afterwards: audit fixes (2026-12-04)
+
+A repo audit after 0.3.0 found seven issues; all fixed:
+
+- `hsm-migrate`'s revert no longer undoes a migration Vault finished (an
+  unsealed vault-s means done); `make bootstrap` refuses a fresh start in
+  softhsm mode (re-runs on a migrated lab still work) and `make clean-slate`
+  says so; the console shows vault-s's own seal type (`sys/seal-status`)
+  instead of a fixed "Shamir".
+- `make unseal` names the HSM when vault-s does not answer in softhsm mode
+  (a wrong PIN or missing token store makes it exit, measured), and says a
+  hand-sealed auto-unseal Vault needs a restart.
+- Rehearsal step H3a: a migration that stops half way (a custodian who
+  cannot decrypt) reverts to Shamir, the other custodians unseal it, same
+  data. Measured: the stopped attempt left 0 key objects, so `hsm-migrate`
+  now accepts leftover keys (unused while vault-s runs Shamir) instead of
+  blocking every retry.
+- Removed the unused `PLATFORM` route list in `api/server.js`; the HSM init
+  container name is derived from its service name.
+
+Validated: `make hsm-rehearsal` 125/125, `make api-test` 38/38, `make
+test-ui` 28 passed, `make test-unit`, `make lint` clean, `make hsm-status`
+exit 0; the console shows "Transit seal, pkcs11".

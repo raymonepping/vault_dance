@@ -73,7 +73,12 @@ hsm_pins() {
 
 # Initialise the token once. The one-shot container is removed only after it
 # succeeded, so a failure keeps its log (podman logs <container>).
-hsm_init_container() { if [ "$(hsm_stack)" = ceremony ]; then echo vdnc-ceremony_hsm_init; else echo vdnc-hsm_init; fi; }
+# The house rule: vdnc-<service>, the service's own dashes as underscores.
+hsm_init_container() {
+  local svc
+  svc=$(hsm_init_service)
+  printf 'vdnc-%s' "${svc//-/_}"
+}
 hsm_init() {
   local svc out rc=0
   hsm_pins

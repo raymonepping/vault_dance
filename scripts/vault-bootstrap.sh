@@ -32,6 +32,12 @@ openssl verify -CAfile vault-tls/ca-chain.pem vault-tls/vault.crt >/dev/null 2>&
   echo "Vault Enterprise licence not found at .secrets/vault/vault.hclic: run make license" >&2
   exit 1
 }
+# A new vault-s is born on Shamir and moves to SoftHSM afterwards
+# (docs/bootstrap-hsm.md). Re-runs on a migrated lab are fine.
+if [ ! -s "$VDNC_STATE/seal-init.json" ] && [ "$(vdnc_conf VDNC_SEAL_S)" = softhsm ]; then
+  echo "bootstrap: a new vault-s starts on Shamir. Set VDNC_SEAL_S=shamir in .env, run make bootstrap, then set it back to softhsm and run make hsm-init, make backup, make hsm-migrate." >&2
+  exit 1
+fi
 mkdir -p "$VDNC_STATE/seal" "$VDNC_STATE/tokens"
 chmod 700 .secrets "$VDNC_STATE" "$VDNC_STATE/seal" "$VDNC_STATE/tokens"
 

@@ -309,6 +309,23 @@ if [ "$mode" = --hsm ]; then
   expect_ok "make hsm-migrate refuses without a terminal and without BY ($rc)" test "$rc" != 0
   expect_ok "vault-s untouched: Shamir, unsealed" test "$(seal_reported)" = shamir -a "$(vault_node ceremony-s && vault_json | jq -r .sealed)" = false
 
+  step "H3a a migration that stops half way goes back to Shamir"
+  make_backup
+  mv "$VDNC_CUSTODIAN_DIR/carol/gnupg" "$R/carol.gnupg.keep"
+  rc=0
+  out=$(env BY=bob,carol "$S/hsm.sh" migrate 2>&1) || rc=$?
+  mv "$R/carol.gnupg.keep" "$VDNC_CUSTODIAN_DIR/carol/gnupg"
+  printf '%s\n' "$out" | sed 's/^/  | /'
+  expect_ok "make hsm-migrate stops when carol cannot decrypt ($rc)" test "$rc" != 0
+  expect_ok "the revert ran: vault-s back on its Shamir config" grep -c 'putting vault-s back on its Shamir config' <<<"$out"
+  expect_ok "vault-s runs Shamir, sealed" bash -c "source '$S/common.sh'; vault_node ceremony-s; vault_json | jq -e '.type == \"shamir\" and .sealed == true' >/dev/null"
+  expect_ok "bob and dave unseal it with their unseal shares" env VDNC_SEAL_S=shamir BY=bob,dave "$S/vault-unseal.sh"
+  expect_ok "same data after the stopped attempt" test "$(vault_node ceremony-s && vault_json | jq -r .cluster_id)" = "$cluster_id"
+  echo "  measured: $(hsm_objects) key object(s) left in the token store by the stopped attempt"
+  compose restart ceremony-1 >/dev/null 2>&1
+  vault_node ceremony-1
+  expect_ok "ceremony-1 restarts and unseals through the Shamir vault-s" vault_wait unsealed 60
+
   step "H3 migrate the scratch vault-s to SoftHSM (two custodians)"
   make_backup
   expect_ok "make hsm-migrate by bob and carol" env BY=bob,carol "$S/hsm.sh" migrate
@@ -346,7 +363,9 @@ if [ "$mode" = --hsm ]; then
   sleep 8
   expect_fail "with a wrong PIN vault-s does not unseal" bash -c "source '$S/common.sh'; vault_node ceremony-s; vault_json 2>/dev/null | jq -e '.sealed == false' >/dev/null"
   echo "  measured: container $(vdnc_container_state vdnc-ceremony_s); Vault says: $(podman logs --tail 40 vdnc-ceremony_s 2>&1 | grep -A1 'error parsing Seal' | tail -2 | tr '\n' ' ' | cut -c1-300)"
-  expect_fail "make unseal reports an HSM fault and asks nobody" "$S/vault-unseal.sh" </dev/null
+  rc=0
+  out=$("$S/vault-unseal.sh" </dev/null 2>&1) || rc=$?
+  expect_ok "make unseal fails ($rc), names the HSM and asks nobody" bash -c "[ '$rc' != 0 ] && grep -q 'HSM fault at start' <<<\"\$1\" && ! grep -q 'custodian' <<<\"\$1\"" _ "$out"
   cp "$R/user-pin.keep" "$VDNC_HSM_DIR/user-pin"
   hsm_compose up -d --force-recreate --no-deps ceremony-s >/dev/null 2>&1
   vault_node ceremony-s
