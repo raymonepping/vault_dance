@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `make up` no longer fails when vault-2 or vault-3 wins the election: `vault_cluster` now picks the active node first. Seconds after an election a standby cannot forward yet and redirected the host CLI to `https://vault-2:8200`, which the Mac cannot resolve (`identity-secrets`).
+- `make test-unit` installs `api/` and `web/` dependencies, and the Playwright targets `e2e/` dependencies, when `node_modules` is missing or older than the lockfile.
+
 ## 0.3.0 (2026-12-04)
 
 vault-s on a soft HSM.

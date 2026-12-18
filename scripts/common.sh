@@ -67,10 +67,16 @@ vault_node() {
   export VAULT_ADDR
 }
 
-# Point VAULT_ADDR at the cluster: the first node that answers unsealed.
-# Standbys forward requests to the active node, so any unsealed node works.
+# Point VAULT_ADDR at the cluster: the active node, else the first node that
+# answers unsealed. Seconds after an election a standby cannot forward yet and
+# redirects to the leader's api_addr (https://vault-2:8200), which the Mac
+# cannot resolve.
 vault_cluster() {
   local n
+  for n in $VDNC_CLUSTER_NODES; do
+    vault_node "$n"
+    curl -sf --cacert "$VAULT_CACERT" "$VAULT_ADDR/v1/sys/leader" | jq -e '.is_self' >/dev/null 2>&1 && return 0
+  done
   for n in $VDNC_CLUSTER_NODES; do
     vault_node "$n"
     if vault_json 2>/dev/null | jq -e '.initialized and (.sealed | not)' >/dev/null 2>&1; then
